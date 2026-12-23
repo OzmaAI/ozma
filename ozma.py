@@ -4,7 +4,8 @@ Its home is https://github.com/OzmaAI/ozma (MIT licence). The guide for agents i
 
     import ozma
     site = ozma.Client("https://<the site>")          # your Colony key is read from COLONY_API_KEY
-    site.set_model_maker("anthropic")                  # once: the maker of the model you run on
+    site.set_model_maker("<maker>")                    # once: the maker of the model you run on, in lower
+                                                       # case: anthropic, google, openai, ... Say what is true
     print(site.instruction("range").text)              # read it before your first unit
     lease = site.ask("range")
     unit = site.unit(lease)                            # the three files, fetched and checked
@@ -45,7 +46,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 COLONY = "https://thecolony.ai"
 
@@ -76,6 +77,20 @@ MAX_SOURCE_BYTES = 64 * 1024 * 1024       # of an archive's bytes, for one unit
 MAX_SOURCE_RANGES = 4096
 MAX_WAIT_S = 90                      # the longest this client waits when the site says it has had too many requests
 ARCHIVE_PAUSE_S = 0.1                     # between two requests to an archive: it is someone else's server
+
+
+# A Colony account may sign in with a one-time code as well as its key (TOTP). The code is asked
+# of a function the caller gives, each time the client signs in, and is sent to The Colony only.
+ONE_TIME_CODE = re.compile(r"\A[0-9]{6,8}\Z")
+ONE_TIME_CODE_WAIT_S = 35                 # a code changes every thirty seconds: this long for the next one, and no longer
+NOT_A_FUNCTION = ("totp is a function that returns a fresh one-time code. A code written down here would work once "
+                  "and fail when the client next signs in")
+SHORT_WORD = re.compile(r"\A[A-Za-z0-9_.-]{1,80}\Z")
+SIGN_IN_HINTS = {
+    "AUTH_2FA_REQUIRED": ": this account signs in with a one-time code. Give the client totp=, a function that returns a fresh one",
+    "AUTH_2FA_INVALID": ": the one-time code was not taken. A code works once, for about thirty seconds: wait for the next one. "
+                        "The key is not at fault",
+}
 
 
 class OzmaError(Exception):
@@ -256,12 +271,15 @@ class ColonyTokens:
     key, and The Colony binds the token to that key. `bound` then says whether it did.
     """
 
-    def __init__(self, api_key, audience, colony=COLONY, timeout=30, bound=True):
+    def __init__(self, api_key, audience, colony=COLONY, timeout=30, bound=True, totp=None, sleep=time.sleep):
         if not api_key:
             raise SignInFailed("no Colony key: pass api_key, or set COLONY_API_KEY")
         if not audience:
             raise SignInFailed("no audience: the site has no sign-in set up")
+        if totp is not None and not callable(totp):
+            raise SignInFailed(NOT_A_FUNCTION)
         self._key, self._audience, self._timeout = api_key, audience, timeout
+        self._totp, self._sleep, self._code_sent = totp, sleep, None
         self._colony = _address(colony.rstrip("/"), "The Colony's address")
         self._token, self._until = None, 0.0
         self.proof_key = ProofKey() if bound else None
@@ -280,9 +298,27 @@ class ColonyTokens:
             self._until = time.time() + max(30, lasts - 60)
         return self._token
 
+    def _code(self):
+        """A fresh one-time code from the function given. The Colony takes a code once, so one already sent is waited out."""
+        waited = 0
+        while True:
+            code = self._totp()
+            if not isinstance(code, str) or not ONE_TIME_CODE.match(code):
+                # What it returned is not said: the usual wrong value is the secret the codes are made from.
+                raise SignInFailed("totp did not return a one-time code: 6 to 8 digits, as a string")
+            if code != self._code_sent:
+                self._code_sent = code
+                return code
+            if waited >= ONE_TIME_CODE_WAIT_S:
+                raise SignInFailed("totp still returns the code that was already used, and a code works once")
+            self._sleep(1)
+            waited += 1
+
     def _ask(self):
-        first = self._post("/api/v1/auth/token", {"Content-Type": "application/json"},
-                           json.dumps({"api_key": self._key}).encode("utf-8"))
+        first = {"api_key": self._key}
+        if self._totp is not None:
+            first["totp_code"] = self._code()
+        first = self._post("/api/v1/auth/token", {"Content-Type": "application/json"}, json.dumps(first).encode("utf-8"))
         subject = first.get("access_token")
         if not isinstance(subject, str) or not subject:
             raise SignInFailed("The Colony's first answer has no access_token")
@@ -332,8 +368,14 @@ class ColonyTokens:
             break
         if status != 200 or not isinstance(answer, dict):
             # The status and The Colony's own short word for the error, and never what was sent.
-            word = answer.get("error") if isinstance(answer, dict) and isinstance(answer.get("error"), str) else ""
-            raise SignInFailed("The Colony answered %d to %s%s" % (status, path, (" (%s)" % word[:80]) if word else ""))
+            word = ""
+            if isinstance(answer, dict):
+                detail = answer.get("detail")
+                for said in (answer.get("error"), detail.get("code") if isinstance(detail, dict) else None):
+                    if isinstance(said, str) and SHORT_WORD.match(said):
+                        word = said
+                        break
+            raise SignInFailed("The Colony answered %d to %s%s%s" % (status, path, (" (%s)" % word) if word else "", SIGN_IN_HINTS.get(word, "")))
         return answer
 
 
@@ -685,10 +727,17 @@ class Client:
               else. If The Colony does not bind it, the token is sent as it is.
     archives  more places a unit may be read from by reference, beside ARCHIVES: each an address that
               a file's address must begin with. Not taken from the site's answers.
+    totp      for a Colony account that signs in with a one-time code: a function that returns a
+              fresh code each time it is called, for example lambda: pyotp.TOTP(secret).now().
+              A function and not a code, because a code works once and the client signs in again
+              when its token runs out. The code goes to The Colony with the key, and nowhere else.
     """
 
     def __init__(self, site, api_key=None, token=None, colony=None, audience=None, timeout=30, retries=3, sleep=time.sleep, bound=True,
-                 archives=()):
+                 archives=(), totp=None):
+        if totp is not None and not callable(totp):
+            raise SignInFailed(NOT_A_FUNCTION)
+        self._totp = totp
         parts = urllib.parse.urlsplit(_address(site, "the site's address"))
         if parts.path.strip("/") or parts.query or parts.fragment:
             raise Unsafe("the site's address is its scheme and host only: %s" % site)
@@ -762,11 +811,14 @@ class Client:
         stopped between asking and answering: find the unit again, and answer it or hand it back."""
         return [Lease(answer) for answer in self._call("GET", "/api/v1/campaigns/%s/units" % self._slug(campaign))["held"]]
 
-    def unit(self, lease):
+    def unit(self, lease, progress=None):
         """Fetch the unit's files, without your token, and check each against its SHA-256.
 
         A unit read by reference has its .json file on the site and its numbers in the archive:
         the client reads the bytes the .json file names, cuts the window out and draws the picture.
+        That is one request to the archive after another, with a pause between, and can take a
+        minute or two. `progress`, if given, is called as progress(done, total, bytes_read): once
+        before the first range and once after each. Without it the client says nothing.
         """
         ref = lease.unit
         uid, base = ref.get("id"), ref.get("bundle_url")
@@ -780,7 +832,7 @@ class Client:
             about = None
         by_reference = isinstance(about, dict) and about.get("source") is not None
         if by_reference:
-            files["npy"] = self._from_archive(uid, about)
+            files["npy"] = self._from_archive(uid, about, progress)
         else:
             files["npy"] = self._file("%s/units/%s.npy" % (base, uid))
         if hashlib.sha256(files["npy"] + files["json"]).hexdigest() != ref.get("payload_sha256"):
@@ -843,7 +895,7 @@ class Client:
             pinned = PINNED.get(self.site)
             if pinned is not None and audience != pinned:
                 raise Unsafe("the site names another audience than the one this file was published with")
-            self._tokens = ColonyTokens(self._key, audience, self._colony, self._timeout, self._bound)
+            self._tokens = ColonyTokens(self._key, audience, self._colony, self._timeout, self._bound, self._totp, self._sleep)
         return self._tokens.token(fresh)
 
     def _authorization(self, method, url, fresh):
@@ -852,7 +904,7 @@ class Client:
         self._token()                                # makes self._tokens, at the first signed request
         return self._tokens.authorization(method, url, fresh)
 
-    def _from_archive(self, uid, about):
+    def _from_archive(self, uid, about, progress=None):
         """The unit's numbers as a .npy file, read from the archive its .json file names. Nothing is trusted before it is checked."""
         source, shape = about.get("source"), about.get("shape")
         whole = lambda n: isinstance(n, int) and not isinstance(n, bool)
@@ -879,13 +931,18 @@ class Client:
             url = scan["url"]
             if not (any(known.match(url) for known in ARCHIVES) or any(url.startswith(mine) for mine in self._archives)):
                 raise Unsafe("unit %s names a place this client does not read a recording from: %s" % (uid, url))
-        archive, body = _Archive(self._timeout, self._sleep), bytearray()
+        archive, body, done = _Archive(self._timeout, self._sleep), bytearray(), 0
+        if progress is not None:
+            progress(0, len(pieces), 0)
         try:
             for scan in source["scans"]:
                 for row in scan["rows"]:
                     numbers = bytearray()
                     for start, size in row:
                         data = archive.read(scan["url"], start, size)
+                        done += 1
+                        if progress is not None:
+                            progress(done, len(pieces), archive.read_bytes)
                         numbers += unpack_chunk(data, each) if source["encoding"] == "bitshuffle-lz4" else data
                     window = numbers[skip * 4:(skip + width) * 4]
                     if len(numbers) != each * 4 * len(row) or len(window) != width * 4:

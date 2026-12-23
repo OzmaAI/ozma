@@ -40,12 +40,27 @@ def held(site, request):
     return [with_files(site, lease, request) for lease in site.held(request["campaign"])]
 
 
+class Progress:
+    """Says on stderr how far the reading of a unit from the archive is: at the start, about eight times on the way, and at the end."""
+
+    def __init__(self, unit, out=None):
+        self.unit, self.out = unit, out
+
+    def __call__(self, done, total, bytes_read):
+        if done in (0, total) or done % max(1, total // 8) == 0:
+            out = self.out or sys.stderr
+            out.write("ozma: unit %s: %d of %d ranges read from the archive, %d bytes\n" % (self.unit, done, total, bytes_read))
+            out.flush()
+
+
 def with_files(site, lease, request):
     answer = {"lease": lease.id, "expires_at": lease.expires_at, "qualifying": lease.qualifying, "campaign": lease.campaign,
               "instruction_sha256": lease.instruction_sha256,
               "unit": {"id": lease.unit.get("id"), "target": lease.unit.get("target"), "metadata": lease.unit.get("metadata")}}
     try:
-        unit = site.unit(lease)
+        # A unit read from the archive that publishes the recording takes a minute or two. Asked
+        # with "progress": true, the skill says on stderr how far it is; stdout stays one answer.
+        unit = site.unit(lease, progress=Progress(lease.unit.get("id"))) if request.get("progress") is True else site.unit(lease)
     except ozma.OzmaError as e:
         # The unit is held all the same. Say so, so that it is handed back and not left to run out.
         answer["files"] = None

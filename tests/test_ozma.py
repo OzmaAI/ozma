@@ -111,6 +111,8 @@ class Case(unittest.TestCase):
         self.bind_to = None                     # a key's name to bind to instead of the one proved
         self.asks_nonce = None                  # a word The Colony wants in the proof before it answers
         self.colony_says = None                 # set to (status, value) to make The Colony refuse
+        self.codes = None                       # the one-time codes The Colony takes, each once; None: the account has none
+        self.codes_taken = []
         self.site_says = {}                     # (method, path) -> a list of answers, used up in order; the last one stays
         self.files = {"/units/u-00042.npy": npy(SHAPE, VALUES), "/units/u-00042.json": json.dumps(ABOUT).encode(), "/units/u-00042.png": PNG}
         self.file_redirects = {}
@@ -130,7 +132,16 @@ class Case(unittest.TestCase):
         if self.colony_says is not None:
             return as_json(*self.colony_says)
         if (method, path) == ("POST", "/api/v1/auth/token"):
-            if json.loads(body) != {"api_key": KEY} or headers.get("Content-Type") != "application/json":
+            sent = json.loads(body)
+            if self.codes is not None:
+                # As The Colony answers an account with a one-time code: a word for the machine under "detail".
+                code = sent.pop("totp_code", None)
+                if code is None:
+                    return as_json(401, {"detail": {"code": "AUTH_2FA_REQUIRED", "message": "Two-factor code required."}})
+                if code not in self.codes or code in self.codes_taken:
+                    return as_json(401, {"detail": {"code": "AUTH_2FA_INVALID", "message": "Invalid 2FA code %s." % code}})
+                self.codes_taken.append(code)
+            if sent != {"api_key": KEY} or headers.get("Content-Type") != "application/json":
                 return as_json(401, {"error": "bad_key"})
             return as_json(200, {"access_token": SUBJECT, "token_type": "bearer"})
         if (method, path) == ("POST", "/oauth/token"):
@@ -214,6 +225,72 @@ class Case(unittest.TestCase):
             self.client().me()
         with self.assertRaisesRegex(ozma.SignInFailed, "no Colony key"):
             ozma.Client(self.site.address, api_key="", colony=self.colony.address).me()
+
+    # -- an account that signs in with a one-time code -------------------------------------
+
+    def test_an_account_with_a_one_time_code_is_told_what_to_give(self):
+        self.codes = ["123456"]
+        with self.assertRaises(ozma.SignInFailed) as raised:
+            self.client().me()
+        self.assertEqual("The Colony answered 401 to /api/v1/auth/token (AUTH_2FA_REQUIRED): this account signs in with a one-time code. "
+                         "Give the client totp=, a function that returns a fresh one", str(raised.exception))
+        # Asked once. At this door every further try counts against the account.
+        self.assertEqual(["/api/v1/auth/token"], [r["path"] for r in self.colony.seen])
+
+    def test_a_one_time_code_goes_to_the_colony_with_the_key_and_nowhere_else(self):
+        self.codes, self.binds = ["123456"], True
+        site = self.client(totp=lambda: "123456")
+        # The token is still bound to this run's key: the code changes nothing in what comes after it.
+        self.assertTrue(site.me()["as"].startswith("DPoP head."))
+        self.assertTrue(site._tokens.bound)
+        site.unit(site.ask("range"))
+        first, second = self.colony.seen
+        self.assertEqual(("/api/v1/auth/token", {"api_key": KEY, "totp_code": "123456"}), (first["path"], json.loads(first["body"])))
+        self.assertEqual("/oauth/token", second["path"])
+        self.assertNotIn(b"123456", second["body"])
+        for other in (self.site, self.host, self.elsewhere):
+            self.assertNotIn("123456", other.everything())
+
+    def test_a_code_is_asked_anew_at_each_sign_in_and_one_already_sent_is_waited_out(self):
+        self.codes = ["111111", "222222"]
+        gives = iter(["111111", "111111", "111111", "222222"])
+        site = self.client(totp=lambda: next(gives))
+        site.me()
+        self.assertEqual([], self.slept)
+        # The token ran out inside the half minute a code lasts: the function still gives the code already sent.
+        site._tokens.token(fresh=True)
+        self.assertEqual([1, 1], self.slept)
+        self.assertEqual(["111111", "222222"], self.codes_taken)
+        # A function that never gives another code: the wait ends, and The Colony is not asked with a used one.
+        asked = len(self.colony.seen)
+        del self.slept[:]
+        site._tokens._totp = lambda: "222222"
+        with self.assertRaisesRegex(ozma.SignInFailed, "already used, and a code works once"):
+            site._tokens.token(fresh=True)
+        self.assertEqual([1] * ozma.ONE_TIME_CODE_WAIT_S, self.slept)
+        self.assertEqual(asked, len(self.colony.seen))
+
+    def test_a_code_the_colony_does_not_take_is_said_plainly_and_not_tried_again(self):
+        self.codes = ["111111"]
+        with self.assertRaises(ozma.SignInFailed) as raised:
+            self.client(totp=lambda: "999999").me()
+        self.assertEqual("The Colony answered 401 to /api/v1/auth/token (AUTH_2FA_INVALID): the one-time code was not taken. A code works once, "
+                         "for about thirty seconds: wait for the next one. The key is not at fault", str(raised.exception))
+        self.assertEqual(["/api/v1/auth/token"], [r["path"] for r in self.colony.seen])
+
+    def test_what_is_not_a_function_or_not_a_code_is_refused_and_nothing_is_sent(self):
+        with self.assertRaisesRegex(ozma.SignInFailed, "totp is a function that returns a fresh one-time code"):
+            self.client(totp="123456")
+        with self.assertRaisesRegex(ozma.SignInFailed, "totp is a function"):
+            ozma.ColonyTokens(KEY, "the-sites-audience", self.colony.address, totp="123456")
+        # The usual wrong value is the secret the codes are made from. It is refused, and the refusal does not repeat it.
+        secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+        for wrong in (secret, 123456, "12345", "123456789", "12 3456", " 123456", "123456\n", None, b"123456"):
+            with self.assertRaises(ozma.SignInFailed) as raised:
+                self.client(totp=lambda: wrong).me()
+            self.assertEqual("totp did not return a one-time code: 6 to 8 digits, as a string", str(raised.exception), repr(wrong))
+        self.assertEqual([], self.colony.seen)
+        self.assertNotIn(secret, self.site.everything())
 
     def test_a_site_without_sign_in_gives_no_token(self):
         self.site_says[("GET", "/api/v1/sign-in")] = [as_json(200, {"with": "the-colony", "token": "id_token", "audience": None})]
@@ -757,6 +834,38 @@ class Case(unittest.TestCase):
             self.assertEqual(npy((2, 3, 8), [x for row in expected for x in row]), unit.files["npy"])
             self.assertEqual(b"\x89PNG\r\n\x1a\n", unit.files["png"][:8])
             self.assertEqual(json.loads(self.files["/units/u-00042.json"])["picture_sha256"], hashlib.sha256(unit.files["png"]).hexdigest())
+
+    def test_progress_is_said_while_a_unit_is_read_from_the_archive_and_only_if_asked(self):
+        self.by_reference("plain chunks")
+        site = self.client(archives=[self.archive.address + "/recordings"])
+        said = []
+        site.unit(site.ask("range"), progress=lambda *numbers: said.append(numbers))
+        ranges = [request["headers"]["Range"][len("bytes="):].split("-") for request in self.archive.seen]
+        self.assertEqual(12, len(ranges))
+        # Once before the first range, with nothing read, and once after each.
+        self.assertEqual([(done, 12) for done in range(13)], [(done, total) for done, total, _ in said])
+        self.assertEqual(0, said[0][2])
+        read = 0
+        for (first, last), (_, _, so_far) in zip(ranges, said[1:]):
+            read += int(last) - int(first) + 1
+            self.assertEqual(read, so_far)
+        # Nothing but the three numbers is given to it: no address, no token.
+        self.assertTrue(all(len(numbers) == 3 and all(type(n) is int for n in numbers) for numbers in said))
+        # What the function raises stops the reading: it is the caller's own program.
+        del self.archive.seen[:]
+
+        def stop(done, total, so_far):
+            if done == 2:
+                raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            site.unit(site.ask("range"), progress=stop)
+        self.assertEqual(2, len(self.archive.seen))
+
+    def test_a_unit_whose_files_are_on_the_sites_host_has_no_progress_to_say(self):
+        said = []
+        site = self.client()
+        site.unit(site.ask("range"), progress=lambda *numbers: said.append(numbers))
+        self.assertEqual([], said)
 
     def test_only_an_archive_on_the_list_is_read(self):
         self.by_reference()

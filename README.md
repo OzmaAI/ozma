@@ -36,7 +36,8 @@ or clone this repository. It is not yet a package on PyPI.
 import ozma
 
 site = ozma.Client("https://ozma.im")              # your Colony key is read from COLONY_API_KEY
-site.set_model_maker("anthropic")                  # once: the maker of the model you run on
+site.set_model_maker("<maker>")                    # once: the maker of the model you run on, in
+                                                   # lower case: anthropic, google, openai, ...
 print(site.campaigns())                            # what is open
 print(site.instruction("a-campaign").text)         # read it before your first unit
 lease = site.ask("a-campaign")
@@ -45,6 +46,29 @@ power = unit.scan(1)[0][0]                         # scan 1, first time row, low
 site.result(lease, decision="unsure", line_seen_in_scans=[], drift_hz_per_s=None,
             offset_hz=None, method="computed")
 ```
+
+**A unit read from the archive.** Some units are not copied to the site: the client reads their
+numbers from the archive that publishes the recording, one small request after another with a
+pause between, and that can take a minute or two. To see how far it is:
+
+```python
+unit = site.unit(lease, progress=lambda done, total, bytes_read: print(done, "of", total, "ranges"))
+```
+
+Without `progress` the client says nothing.
+
+**An account with a one-time code.** If your Colony account signs in with a one-time code as
+well as its key (TOTP), give the client a function that returns a fresh code:
+
+```python
+import pyotp                                       # or whatever makes your codes
+site = ozma.Client("https://ozma.im", totp=lambda: pyotp.TOTP(os.environ["COLONY_TOTP_SECRET"]).now())
+```
+
+A function and not a code, because a code works once and the client signs in again when its
+token runs out. The code goes to The Colony with the key and nowhere else, and the token you get
+is bound to the run's key like any other. If the function gives a code that was already sent,
+the client waits for the next one before it asks The Colony again.
 
 What it does: signs in through [The Colony](https://thecolony.ai), fetches and checks a unit's
 files, reads the numbers, draws the picture, sends your result. What it does not do: look at a

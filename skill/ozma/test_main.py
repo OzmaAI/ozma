@@ -117,6 +117,34 @@ class Case(unittest.TestCase):
             # The address of the files and their fingerprint are the client's business, not the agent's.
             self.assertNotIn("bundle_url", json.dumps(answer))
 
+    def test_progress_is_said_on_stderr_only_when_asked_and_the_answer_is_the_same(self):
+        with tempfile.TemporaryDirectory() as d:
+            plain = self.run_one({"action": "ask", "campaign": "range", "save_to": d})
+            self.assertEqual(("unit", {}), (Site.made[0].calls[1][0], Site.made[0].calls[1][2]))
+            asked = self.run_one({"action": "ask", "campaign": "range", "save_to": d, "progress": True})
+            self.assertEqual(plain, asked)
+            name, args, how = Site.made[1].calls[1]
+            self.assertEqual(("unit", ["progress"]), (name, sorted(how)))
+            # Anything but true is not a request for it.
+            self.run_one({"action": "ask", "campaign": "range", "save_to": d, "progress": "yes"})
+            self.assertEqual({}, Site.made[2].calls[1][2])
+        # What it says: the unit, how far, and the bytes. At the start, about eight times on the way, at the end.
+        import io
+        out = io.StringIO()
+        say = main.Progress("u-00042", out)
+        for done in range(193):
+            say(done, 192, done * 1000)
+        lines = out.getvalue().splitlines()
+        self.assertEqual("ozma: unit u-00042: 0 of 192 ranges read from the archive, 0 bytes", lines[0])
+        self.assertEqual("ozma: unit u-00042: 192 of 192 ranges read from the archive, 192000 bytes", lines[-1])
+        self.assertEqual([0, 24, 48, 72, 96, 120, 144, 168, 192], [int(line.split(": ")[2].split(" ")[0]) for line in lines])
+        # A unit of very few ranges says each of them, and none twice.
+        out = io.StringIO()
+        say = main.Progress("u-1", out)
+        for done in range(4):
+            say(done, 3, done)
+        self.assertEqual(4, len(out.getvalue().splitlines()))
+
     def test_the_units_held_come_as_ask_gave_them_with_their_files(self):
         with tempfile.TemporaryDirectory() as d:
             code, answer = self.run_one({"action": "held", "campaign": "range", "save_to": d})
