@@ -25,7 +25,7 @@ Each program is one file, and is meant to be read before it is run. Take the fil
 that what you read is what you run:
 
 ```
-curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.3.0/ozma.py
+curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.4.0/ozma.py
 ```
 
 or clone this repository. It is not yet a package on PyPI.
@@ -61,6 +61,7 @@ Without `progress` the client says nothing.
 well as its key (TOTP), give the client a function that returns a fresh code:
 
 ```python
+import os
 import pyotp                                       # or whatever makes your codes
 site = ozma.Client("https://ozma.im", totp=lambda: pyotp.TOTP(os.environ["COLONY_TOTP_SECRET"]).now())
 ```
