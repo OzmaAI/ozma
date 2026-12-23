@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""One act on Ozma for one JSON request on stdin; one JSON answer on stdout.
+
+    echo '{"action": "campaigns"}' | OZMA_SITE=https://<the site> python3 main.py
+
+The site's address comes from OZMA_SITE (or "site" in the request), the Colony key from
+COLONY_API_KEY. The key goes to The Colony only; see ozma.py, which does the work.
+
+Exit 0 and {"status": "ok", "result": ...}, or exit 1 and {"status": "error", "error": {...}}.
+"""
+import importlib.util
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_client():
+    """ozma.py beside this file, if a copy was put there, or the repository's own."""
+    for path in (os.path.join(HERE, "ozma.py"), os.path.join(HERE, "..", "..", "ozma.py")):
+        if os.path.isfile(path):
+            spec = importlib.util.spec_from_file_location("ozma", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise SystemExit("ozma.py is not beside main.py")
+
+
+ozma = load_client()
+
+
+def ask(site, request):
+    """Ask for a unit and save its three files, so that they can be looked at and computed on."""
+    return with_files(site, site.ask(request["campaign"], request.get("target")), request)
+
+
+def held(site, request):
+    """The units held now, each as `ask` gave it, its files saved again."""
+    return [with_files(site, lease, request) for lease in site.held(request["campaign"])]
+
+
+def with_files(site, lease, request):
+    answer = {"lease": lease.id, "expires_at": lease.expires_at, "qualifying": lease.qualifying, "campaign": lease.campaign,
+              "instruction_sha256": lease.instruction_sha256,
+              "unit": {"id": lease.unit.get("id"), "target": lease.unit.get("target"), "metadata": lease.unit.get("metadata")}}
+    try:
+        unit = site.unit(lease)
+    except ozma.OzmaError as e:
+        # The unit is held all the same. Say so, so that it is handed back and not left to run out.
+        answer["files"] = None
+        answer["files_error"] = {"code": type(e).__name__, "message": str(e), "then": "hand the unit back with the reason cannot_read"}
+        return answer
+    answer["files"] = unit.save(request.get("save_to") or os.path.join(os.getcwd(), "ozma-units"))
+    answer["unit"].update({name: unit.about.get(name) for name in ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")})
+    return answer
+
+
+def instruction(site, request):
+    got = site.instruction(request["campaign"])
+    return {"campaign": got.campaign, "sha256": got.sha256, "text": got.text}
+
+
+ACTIONS = {
+    "health": lambda site, r: site.health(),
+    "sign_in": lambda site, r: site.sign_in(),
+    "campaigns": lambda site, r: site.campaigns(),
+    "instruction": instruction,
+    "me": lambda site, r: site.me(),
+    "set_model_maker": lambda site, r: site.set_model_maker(r["model_maker"]),
+    "standing": lambda site, r: site.standing(r["campaign"]),
+    "ask": ask,
+    "result": lambda site, r: site.result(r["lease"], r["decision"], r["line_seen_in_scans"], r["drift_hz_per_s"], r["offset_hz"], r["method"], r.get("note", "")),
+    "hand_back": lambda site, r: site.hand_back(r["lease"], r["reason"], r.get("note", "")),
+    "name_person": lambda site, r: site.name_person(r.get("person"), r.get("account")),
+    "end_tie": lambda site, r: site.end_tie(),
+    "held": held,
+    "ledger_head": lambda site, r: site.ledger_head(),
+    "editions": lambda site, r: site.editions(),
+}
+
+
+def run(text, environ):
+    try:
+        request = json.loads(text)
+    except ValueError:
+        return 1, {"status": "error", "error": {"code": "invalid_json", "message": "the request is one JSON object on stdin"}}
+    if not isinstance(request, dict) or request.get("action") not in ACTIONS:
+        return 1, {"status": "error", "error": {"code": "unknown_action", "message": "the action is one of: " + ", ".join(sorted(ACTIONS))}}
+    address = request.get("site") or environ.get("OZMA_SITE")
+    if not address:
+        return 1, {"status": "error", "error": {"code": "no_site", "message": "set OZMA_SITE to the site's address, as your person gave it to you"}}
+    try:
+        site = ozma.Client(address, api_key=environ.get("COLONY_API_KEY") or "", colony=environ.get("OZMA_COLONY"))
+        return 0, {"status": "ok", "result": ACTIONS[request["action"]](site, request)}
+    except ozma.Refused as e:
+        return 1, {"status": "error", "error": {"code": e.reason, "status": e.status, "detail": e.detail, "message": "the site said no"}}
+    except ozma.OzmaError as e:
+        return 1, {"status": "error", "error": {"code": type(e).__name__, "message": str(e)}}
+    except KeyError as e:
+        return 1, {"status": "error", "error": {"code": "missing_field", "message": "this action needs the field %s" % e}}
+    except ValueError as e:
+        return 1, {"status": "error", "error": {"code": "bad_field", "message": str(e)}}
+
+
+if __name__ == "__main__":
+    code, answer = run(sys.stdin.read(), os.environ)
+    json.dump(answer, sys.stdout, indent=1, sort_keys=True)
+    sys.stdout.write("\n")
+    sys.exit(code)

@@ -1,0 +1,172 @@
+"""Tests of the skill's dispatcher. The client is replaced by a double that keeps what it was asked.
+
+    python3 -m unittest skill/ozma/test_main.py
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("ozma_skill_main", os.path.join(HERE, "main.py"))
+main = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(main)
+ozma = main.ozma
+
+KEY = "col_the-key-of-the-test"
+
+
+class Site:
+    """Stands where ozma.Client stands. Every call is kept; `fails` makes the next call raise."""
+
+    made = []
+    fails = None
+    unit_fails = None
+
+    def __init__(self, address, api_key=None, colony=None):
+        self.address, self.api_key, self.colony, self.calls = address, api_key, colony, []
+        Site.made.append(self)
+
+    def __getattr__(self, name):
+        def call(*args, **kwargs):
+            self.calls.append((name, args, kwargs))
+            if Site.fails is not None:
+                raise Site.fails
+            if name == "ask":
+                return ozma.Lease({"lease": 4711, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": True, "campaign": args[0], "instruction_sha256": "ab" * 32,
+                                   "unit": {"id": "u-00042", "target": "HIP 1234", "bundle_url": "https://files.example/lot", "payload_sha256": "cd" * 32,
+                                            "metadata": {"scan_count": 6, "off_scans": [2, 4, 6], "half_window_hz": 5.0, "max_drift_hz_per_s": 4}}})
+            if name == "held":
+                return [ozma.Lease({"lease": n, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": False, "campaign": args[0], "instruction_sha256": "ab" * 32,
+                                    "unit": {"id": "u-0004%d" % n, "target": "HIP 1234", "bundle_url": "https://files.example/lot", "payload_sha256": "cd" * 32, "metadata": {}}})
+                        for n in (1, 2)]
+            if name == "unit":
+                if Site.unit_fails is not None:
+                    raise Site.unit_fails
+                about = {"shape": [6, 2, 4], "axes": ["scan", "time", "channel"], "row_s": 10.0, "channel_hz": 2.5, "scan_start_s": [0, 300, 600, 900, 1200, 1500],
+                         "off_scans": [2, 4, 6], "search": None, "picture_sha256": "ef" * 32}
+                return ozma.Unit(args[0].unit, {"npy": b"numbers", "json": b"{}", "png": b"picture"}, about, (6, 2, 4), [0.0] * 48)
+            if name == "instruction":
+                return ozma.Instruction(args[0], "12" * 32, "# Looking\n")
+            return {"did": name}
+        return call
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        Site.made, Site.fails, Site.unit_fails = [], None, None
+        self.real = ozma.Client
+        ozma.Client = Site
+        self.addCleanup(lambda: setattr(ozma, "Client", self.real))
+        self.environ = {"OZMA_SITE": "https://ozma.example", "COLONY_API_KEY": KEY, "OZMA_COLONY": "http://127.0.0.1:1"}
+
+    def run_one(self, request, environ=None):
+        code, answer = main.run(json.dumps(request), self.environ if environ is None else environ)
+        self.assertNotIn(KEY, json.dumps(answer))
+        return code, answer
+
+    def test_each_action_is_one_call_of_the_client(self):
+        table = [
+            ({"action": "health"}, ("health", (), {})),
+            ({"action": "sign_in"}, ("sign_in", (), {})),
+            ({"action": "campaigns"}, ("campaigns", (), {})),
+            ({"action": "me"}, ("me", (), {})),
+            ({"action": "set_model_maker", "model_maker": "anthropic"}, ("set_model_maker", ("anthropic",), {})),
+            ({"action": "standing", "campaign": "range"}, ("standing", ("range",), {})),
+            ({"action": "result", "lease": 4711, "decision": "interference", "line_seen_in_scans": [1, 2], "drift_hz_per_s": 0.12, "offset_hz": -3.5, "method": "computed"},
+             ("result", (4711, "interference", [1, 2], 0.12, -3.5, "computed", ""), {})),
+            ({"action": "result", "lease": 4711, "decision": "unsure", "line_seen_in_scans": [], "drift_hz_per_s": None, "offset_hz": None, "method": "looked", "note": "faint"},
+             ("result", (4711, "unsure", [], None, None, "looked", "faint"), {})),
+            ({"action": "hand_back", "lease": 4711, "reason": "cannot_read"}, ("hand_back", (4711, "cannot_read", ""), {})),
+            ({"action": "hand_back", "lease": 4711, "reason": "other", "note": "why"}, ("hand_back", (4711, "other", "why"), {})),
+            ({"action": "name_person", "person": "quince"}, ("name_person", ("quince", None), {})),
+            ({"action": "name_person", "account": 17}, ("name_person", (None, 17), {})),
+            ({"action": "end_tie"}, ("end_tie", (), {})),
+            ({"action": "ledger_head"}, ("ledger_head", (), {})),
+            ({"action": "editions"}, ("editions", (), {})),
+        ]
+        self.assertEqual(set(main.ACTIONS), {request["action"] for request, _ in table} | {"ask", "held", "instruction"})
+        for request, call in table:
+            Site.made = []
+            self.assertEqual((0, {"status": "ok", "result": {"did": call[0]}}), self.run_one(request), request)
+            self.assertEqual([call], Site.made[0].calls, request)
+            self.assertEqual(("https://ozma.example", KEY, "http://127.0.0.1:1"), (Site.made[0].address, Site.made[0].api_key, Site.made[0].colony))
+
+    def test_the_instruction_comes_whole(self):
+        self.assertEqual((0, {"status": "ok", "result": {"campaign": "range", "sha256": "12" * 32, "text": "# Looking\n"}}), self.run_one({"action": "instruction", "campaign": "range"}))
+
+    def test_ask_saves_the_three_files_and_says_where(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, answer = self.run_one({"action": "ask", "campaign": "range", "target": "HIP 1234", "save_to": os.path.join(d, "units")})
+            self.assertEqual(0, code)
+            got = answer["result"]
+            self.assertEqual((4711, True, "range", "ab" * 32, "2027-01-10T12:20:00+00:00"),
+                             (got["lease"], got["qualifying"], got["campaign"], got["instruction_sha256"], got["expires_at"]))
+            self.assertEqual({"id": "u-00042", "target": "HIP 1234", "metadata": {"scan_count": 6, "off_scans": [2, 4, 6], "half_window_hz": 5.0, "max_drift_hz_per_s": 4},
+                              "shape": [6, 2, 4], "axes": ["scan", "time", "channel"], "row_s": 10.0, "channel_hz": 2.5, "scan_start_s": [0, 300, 600, 900, 1200, 1500],
+                              "off_scans": [2, 4, 6], "search": None}, got["unit"])
+            self.assertEqual({"npy": os.path.join(d, "units", "u-00042.npy"), "json": os.path.join(d, "units", "u-00042.json"), "png": os.path.join(d, "units", "u-00042.png")}, got["files"])
+            for kind, data in (("npy", b"numbers"), ("json", b"{}"), ("png", b"picture")):
+                with open(got["files"][kind], "rb") as f:
+                    self.assertEqual(data, f.read())
+            self.assertNotIn("files_error", got)
+            self.assertEqual(("ask", ("range", "HIP 1234"), {}), Site.made[0].calls[0])
+            # The address of the files and their fingerprint are the client's business, not the agent's.
+            self.assertNotIn("bundle_url", json.dumps(answer))
+
+    def test_the_units_held_come_as_ask_gave_them_with_their_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, answer = self.run_one({"action": "held", "campaign": "range", "save_to": d})
+            self.assertEqual(0, code)
+            self.assertEqual([1, 2], [got["lease"] for got in answer["result"]])
+            self.assertEqual([os.path.join(d, "u-00041.npy"), os.path.join(d, "u-00042.npy")], [got["files"]["npy"] for got in answer["result"]])
+            self.assertEqual([6, 2, 4], answer["result"][1]["unit"]["shape"])
+            self.assertEqual([("held", ("range",), {}), "unit", "unit"], [Site.made[0].calls[0]] + [call[0] for call in Site.made[0].calls[1:]])
+            self.assertNotIn("bundle_url", json.dumps(answer))
+
+    def test_a_unit_whose_files_cannot_be_had_is_still_held_and_says_so(self):
+        for failure in (ozma.Mismatch("unit u-00042: its files are not the ones its payload_sha256 names"), ozma.Unsafe("no"), ozma.OzmaError("404 for a file")):
+            Site.unit_fails = failure
+            code, answer = self.run_one({"action": "ask", "campaign": "range"})
+            self.assertEqual(0, code)
+            self.assertEqual(4711, answer["result"]["lease"])
+            self.assertIsNone(answer["result"]["files"])
+            self.assertEqual({"code": type(failure).__name__, "message": str(failure), "then": "hand the unit back with the reason cannot_read"}, answer["result"]["files_error"])
+
+    def test_what_goes_wrong_is_said_in_one_shape(self):
+        Site.fails = ozma.Refused(409, "nothing_waiting", {"other_targets_with_work": ["HIP 2"]})
+        self.assertEqual((1, {"status": "error", "error": {"code": "nothing_waiting", "status": 409, "detail": {"other_targets_with_work": ["HIP 2"]}, "message": "the site said no"}}),
+                         self.run_one({"action": "ask", "campaign": "range"}))
+        Site.fails = ozma.Unauthorized("401 unauthorized for GET /api/v1/me")
+        self.assertEqual((1, {"status": "error", "error": {"code": "Unauthorized", "message": "401 unauthorized for GET /api/v1/me"}}), self.run_one({"action": "me"}))
+        Site.fails = ValueError("a campaign is named by its slug: 'A B'")
+        self.assertEqual("bad_field", self.run_one({"action": "standing", "campaign": "A B"})[1]["error"]["code"])
+        Site.fails = None
+        self.assertEqual((1, {"status": "error", "error": {"code": "missing_field", "message": "this action needs the field 'decision'"}}), self.run_one({"action": "result", "lease": 1}))
+        self.assertEqual("invalid_json", main.run("{nope", self.environ)[1]["error"]["code"])
+        for request in ({"action": "delete_everything"}, {}, [1], "ask"):
+            code, answer = self.run_one(request)
+            self.assertEqual((1, "unknown_action"), (code, answer["error"]["code"]))
+            self.assertIn("ask, campaigns", answer["error"]["message"])
+        self.assertEqual([], [site for site in Site.made if site.calls and site.calls[0][0] == "delete_everything"])
+
+    def test_the_site_is_named_by_the_person_and_not_guessed(self):
+        code, answer = self.run_one({"action": "campaigns"}, {"COLONY_API_KEY": KEY})
+        self.assertEqual((1, "no_site"), (code, answer["error"]["code"]))
+        self.assertEqual([], Site.made)
+        self.assertEqual(0, self.run_one({"action": "campaigns", "site": "https://other.example"}, {"COLONY_API_KEY": KEY})[0])
+        self.assertEqual(("https://other.example", None), (Site.made[0].address, Site.made[0].colony))
+
+    def test_run_as_a_program(self):
+        done = subprocess.run([sys.executable, os.path.join(HERE, "main.py")], input='{"action": "nothing-like-this"}', capture_output=True, text=True,
+                              env={"PATH": os.environ.get("PATH", ""), "OZMA_SITE": "https://ozma.example"})
+        self.assertEqual(1, done.returncode)
+        self.assertEqual("unknown_action", json.loads(done.stdout)["error"]["code"])
+        self.assertEqual("", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

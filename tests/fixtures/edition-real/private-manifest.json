@@ -1,0 +1,681 @@
+{
+    "format": "ozma-lot-private-v1",
+    "lot": "lot-e",
+    "seed": "the-seed-of-lot-e",
+    "units": [
+        {
+            "id": "e-0001",
+            "window": "window-e-0001",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0002",
+            "window": "window-e-0002",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0003",
+            "window": "window-e-0003",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0004",
+            "window": "window-e-0004",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0005",
+            "window": "window-e-0005",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0006",
+            "window": "window-e-0006",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0007",
+            "window": "window-e-0007",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0008",
+            "window": "window-e-0008",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0009",
+            "window": "window-e-0009",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0010",
+            "window": "window-e-0010",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0011",
+            "window": "window-e-0011",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0012",
+            "window": "window-e-0012",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0013",
+            "window": "window-e-0013",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0014",
+            "window": "window-e-0014",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0015",
+            "window": "window-e-0015",
+            "key": "keep",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0016",
+            "window": "window-e-0016",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0017",
+            "window": "window-e-0017",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0018",
+            "window": "window-e-0018",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0019",
+            "window": "window-e-0019",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0020",
+            "window": "window-e-0020",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0021",
+            "window": "window-e-0021",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0022",
+            "window": "window-e-0022",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0023",
+            "window": "window-e-0023",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0024",
+            "window": "window-e-0024",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0025",
+            "window": "window-e-0025",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0026",
+            "window": "window-e-0026",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0027",
+            "window": "window-e-0027",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0028",
+            "window": "window-e-0028",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0029",
+            "window": "window-e-0029",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0030",
+            "window": "window-e-0030",
+            "key": "dismiss",
+            "for_qualifying": true,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0031",
+            "window": "window-e-0031",
+            "key": null,
+            "for_qualifying": false,
+            "planting": null
+        },
+        {
+            "id": "e-0032",
+            "window": "window-e-0032",
+            "key": null,
+            "for_qualifying": false,
+            "planting": null
+        },
+        {
+            "id": "e-0033",
+            "window": "window-e-0033",
+            "key": null,
+            "for_qualifying": false,
+            "planting": null
+        },
+        {
+            "id": "e-0034",
+            "window": "window-e-0034",
+            "key": null,
+            "for_qualifying": false,
+            "planting": null
+        },
+        {
+            "id": "e-0035",
+            "window": "window-e-0035",
+            "key": null,
+            "for_qualifying": false,
+            "planting": null
+        },
+        {
+            "id": "e-0036",
+            "window": "window-e-0036",
+            "key": null,
+            "for_qualifying": false,
+            "planting": null
+        },
+        {
+            "id": "e-0037",
+            "window": "window-e-0037",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow",
+                "scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ],
+                "search_hit_scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ]
+            }
+        },
+        {
+            "id": "e-0038",
+            "window": "window-e-0038",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow",
+                "scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ],
+                "search_hit_scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ]
+            }
+        },
+        {
+            "id": "e-0039",
+            "window": "window-e-0039",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow",
+                "scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ],
+                "search_hit_scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ]
+            }
+        },
+        {
+            "id": "e-0040",
+            "window": "window-e-0040",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow",
+                "scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ],
+                "search_hit_scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ]
+            }
+        },
+        {
+            "id": "e-0041",
+            "window": "window-e-0041",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow",
+                "scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ],
+                "search_hit_scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ]
+            }
+        },
+        {
+            "id": "e-0042",
+            "window": "window-e-0042",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "strong",
+                "drift_band": "slow",
+                "scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ],
+                "search_hit_scans": [
+                    1,
+                    2,
+                    3,
+                    5
+                ]
+            }
+        },
+        {
+            "id": "e-0043",
+            "window": "window-e-0043",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0044",
+            "window": "window-e-0044",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0045",
+            "window": "window-e-0045",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0046",
+            "window": "window-e-0046",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0047",
+            "window": "window-e-0047",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0048",
+            "window": "window-e-0048",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0049",
+            "window": "window-e-0049",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0050",
+            "window": "window-e-0050",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0051",
+            "window": "window-e-0051",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0052",
+            "window": "window-e-0052",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0053",
+            "window": "window-e-0053",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0054",
+            "window": "window-e-0054",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0055",
+            "window": "window-e-0055",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0056",
+            "window": "window-e-0056",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0057",
+            "window": "window-e-0057",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0058",
+            "window": "window-e-0058",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0059",
+            "window": "window-e-0059",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0060",
+            "window": "window-e-0060",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0061",
+            "window": "window-e-0061",
+            "key": "keep",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        },
+        {
+            "id": "e-0062",
+            "window": "window-e-0062",
+            "key": "dismiss",
+            "for_qualifying": false,
+            "planting": {
+                "strength_band": "faint",
+                "drift_band": "slow"
+            }
+        }
+    ]
+}

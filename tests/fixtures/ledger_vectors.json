@@ -1,0 +1,112 @@
+{
+ "note": "Made by check_ledger.py. The site's own code must reproduce every hash.",
+ "entries": [
+  {
+   "entry": {
+    "seq": 1,
+    "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+    "campaign": "range",
+    "lot": "lot-1",
+    "account": 7,
+    "commitment": "abababababababababababababababababababababababababababababababab",
+    "at": "2027-01-10T12:00:00Z"
+   },
+   "hash": "715f7a6cc277d6d3cfe880800afe7f00a1fe06b1e3410af936bd623cf70ccdc2"
+  },
+  {
+   "entry": {
+    "seq": 2,
+    "prev": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "campaign": "range",
+    "lot": "lot-1",
+    "account": 12345,
+    "commitment": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+    "at": "2027-01-10T23:59:59Z"
+   },
+   "hash": "bda87d33d985100c1229b330646f218a07c23bd81b2744b7682189672ddb515b"
+  },
+  {
+   "entry": {
+    "seq": 1000000,
+    "prev": "1212121212121212121212121212121212121212121212121212121212121212",
+    "campaign": "gbt-l-band-2027",
+    "lot": "lot-0042",
+    "account": 1,
+    "commitment": "0000000000000000000000000000000000000000000000000000000000000000",
+    "at": "2027-12-31T00:00:00Z"
+   },
+   "hash": "7d80918e687fe20bc8b8a562b1f29982a5fec09ee07a6bdd9dd91e4f28465e87"
+  }
+ ],
+ "commitments": [
+  {
+   "result": {
+    "salt": "1111111111111111111111111111111111111111111111111111111111111111",
+    "unit": "u-00001",
+    "account": 7,
+    "decision": "unexplained",
+    "line_seen_in_scans": [
+     1,
+     3,
+     5
+    ],
+    "drift_hz_per_s": "0.120000",
+    "offset_hz": "-310.500000",
+    "method": "computed",
+    "received_at": "2027-01-10T12:00:00Z"
+   },
+   "commitment": "c9a40c01e10f01295075dd45711b509e607ad6dc2bef7210223b30ccd6f4cbf5"
+  },
+  {
+   "result": {
+    "salt": "2222222222222222222222222222222222222222222222222222222222222222",
+    "unit": "u-00002",
+    "account": 7,
+    "decision": "nothing",
+    "line_seen_in_scans": [],
+    "drift_hz_per_s": null,
+    "offset_hz": null,
+    "method": "looked",
+    "received_at": "2027-01-10T12:00:01Z"
+   },
+   "commitment": "9f155d97f874a479f25ce6c7c88eec5c78c1e876cc10718735e756c89b6e1605"
+  },
+  {
+   "result": {
+    "salt": "3333333333333333333333333333333333333333333333333333333333333333",
+    "unit": "u-99999",
+    "account": 12345,
+    "decision": "interference",
+    "line_seen_in_scans": [
+     6,
+     2,
+     4,
+     1,
+     3,
+     5
+    ],
+    "drift_hz_per_s": "0.000000",
+    "offset_hz": "5722.000000",
+    "method": "both",
+    "received_at": "2027-06-30T08:15:00Z"
+   },
+   "commitment": "cc018fad0c63458ac3498b3e39dbf95e303489e73198c764cf0a2bc555de1a3f"
+  },
+  {
+   "result": {
+    "salt": "4444444444444444444444444444444444444444444444444444444444444444",
+    "unit": "u-00003",
+    "account": 8,
+    "decision": "unsure",
+    "line_seen_in_scans": [
+     2
+    ],
+    "drift_hz_per_s": "-4.000000",
+    "offset_hz": null,
+    "method": "computed",
+    "received_at": "2027-01-10T12:00:00Z"
+   },
+   "commitment": "a8494a6258c3cf0731591a1f2b5cad76dad6053cdb6f64d0d7d26ffec28a98e4"
+  }
+ ]
+}

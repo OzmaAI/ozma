@@ -1,0 +1,25 @@
+{
+    "format": "ozma-review-v1",
+    "campaign": "range",
+    "lot": "lot-e",
+    "delivery_sha256": "4da5110eb6c4749facf98e5695fc7ad53eb9a195eeae130a95ae1bfb71d99e88",
+    "reviewer": "The Quince Observatory",
+    "reviewed_on": "2026-01-20",
+    "findings": [
+        {
+            "unit": "e-0034",
+            "finding": "not_explained",
+            "explanation": null
+        },
+        {
+            "unit": "e-0031",
+            "finding": "explained",
+            "explanation": "The carrier of a spacecraft the telescope was pointed at."
+        },
+        {
+            "unit": "e-0032",
+            "finding": "explained",
+            "explanation": "A satellite’s downlink: the same line is in three other targets of the night."
+        }
+    ]
+}

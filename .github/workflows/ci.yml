@@ -1,0 +1,36 @@
+name: tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # The client and the checker need nothing installed, and are tested that way first.
+      - name: The client, the ledger checker and the words, with the standard library only
+        run: python3 -m unittest discover -s tests
+      - name: The skill
+        run: python3 -m unittest skill/ozma/test_main.py
+      - name: The ledger checker against its vectors
+        run: python3 check_ledger.py --selftest tests/fixtures/ledger_vectors.json
+      # One test checks a signature with a library; without it that test is skipped.
+      - name: The client once more, with the library that checks a signature
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 -m unittest tests/test_ozma.py > "$RUNNER_TEMP/client.log" 2>&1 || { cat "$RUNNER_TEMP/client.log"; exit 1; }
+          cat "$RUNNER_TEMP/client.log"
+          if grep -q skipped "$RUNNER_TEMP/client.log"; then echo "a test of the client was skipped where it must run"; exit 1; fi
