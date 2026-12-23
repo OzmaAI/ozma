@@ -46,7 +46,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 COLONY = "https://thecolony.ai"
 
@@ -91,6 +91,15 @@ SIGN_IN_HINTS = {
     "AUTH_2FA_INVALID": ": the one-time code was not taken. A code works once, for about thirty seconds: wait for the next one. "
                         "The key is not at fault",
 }
+# The Colony limits how often an account may sign in, and says 429 past that. The client does not
+# try again by itself: every further try counts against the account.
+TOO_OFTEN = (": The Colony limits how often an account may sign in. Wait%s, and send nothing to The Colony until then. "
+             "One Client signs in once and keeps its token while it lasts: keep one for the whole run")
+# Instead of a key, a caller may give a token of The Colony's that it already holds. It is sent to
+# The Colony's token exchange and nowhere else, as the token the key would have bought is.
+NOT_A_TOKEN = ("subject_token is a Colony access token you already hold, or a function that returns one. "
+               "A Colony key goes in api_key")
+SUBJECT_NOT_TAKEN = ": the Colony token given as subject_token was not taken. It may have run out: give a fresh one, or a function that returns one"
 
 
 class OzmaError(Exception):
@@ -264,6 +273,13 @@ class ProofKey:
         return signed + "." + _b64(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
 
 
+def _a_token(value):
+    """A Colony access token as the caller gave it: a string, and not a Colony key. What it was is not said."""
+    if not isinstance(value, str) or not value or value != value.strip() or value.startswith("col_"):
+        raise SignInFailed(NOT_A_TOKEN)
+    return value
+
+
 class ColonyTokens:
     """Asks The Colony for an id_token made out to one audience, and keeps it while it lasts.
 
@@ -271,8 +287,10 @@ class ColonyTokens:
     key, and The Colony binds the token to that key. `bound` then says whether it did.
     """
 
-    def __init__(self, api_key, audience, colony=COLONY, timeout=30, bound=True, totp=None, sleep=time.sleep):
-        if not api_key:
+    def __init__(self, api_key, audience, colony=COLONY, timeout=30, bound=True, totp=None, sleep=time.sleep, subject=None):
+        if subject is not None and not callable(subject):
+            _a_token(subject)
+        if subject is None and not api_key:
             raise SignInFailed("no Colony key: pass api_key, or set COLONY_API_KEY")
         if not audience:
             raise SignInFailed("no audience: the site has no sign-in set up")
@@ -280,6 +298,7 @@ class ColonyTokens:
             raise SignInFailed(NOT_A_FUNCTION)
         self._key, self._audience, self._timeout = api_key, audience, timeout
         self._totp, self._sleep, self._code_sent = totp, sleep, None
+        self._subject = subject
         self._colony = _address(colony.rstrip("/"), "The Colony's address")
         self._token, self._until = None, 0.0
         self.proof_key = ProofKey() if bound else None
@@ -315,13 +334,17 @@ class ColonyTokens:
             waited += 1
 
     def _ask(self):
-        first = {"api_key": self._key}
-        if self._totp is not None:
-            first["totp_code"] = self._code()
-        first = self._post("/api/v1/auth/token", {"Content-Type": "application/json"}, json.dumps(first).encode("utf-8"))
-        subject = first.get("access_token")
-        if not isinstance(subject, str) or not subject:
-            raise SignInFailed("The Colony's first answer has no access_token")
+        if self._subject is not None:
+            # A token of The Colony's that the caller holds already: the sign-in with the key is left out, and the key is not sent.
+            subject = _a_token(self._subject() if callable(self._subject) else self._subject)
+        else:
+            first = {"api_key": self._key}
+            if self._totp is not None:
+                first["totp_code"] = self._code()
+            first = self._post("/api/v1/auth/token", {"Content-Type": "application/json"}, json.dumps(first).encode("utf-8"))
+            subject = first.get("access_token")
+            if not isinstance(subject, str) or not subject:
+                raise SignInFailed("The Colony's first answer has no access_token")
         second = self._post("/oauth/token", {"Content-Type": "application/x-www-form-urlencoded"}, urllib.parse.urlencode({
             "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
             "subject_token": subject,
@@ -351,9 +374,10 @@ class ColonyTokens:
         return True
 
     def _post(self, path, headers, body, proved=False):
-        nonce = None
+        nonce, told = None, {}
         for _ in range(2):
             sent, said = dict(headers, Accept="application/json"), {}
+            told = said
             if proved:
                 sent["DPoP"] = self.proof_key.proof("POST", self._colony + path, nonce=nonce)
             status, data = _send(_WITH_CREDENTIALS, "POST", self._colony + path, sent, body, self._timeout, MAX_ANSWER_BYTES, said)
@@ -375,7 +399,13 @@ class ColonyTokens:
                     if isinstance(said, str) and SHORT_WORD.match(said):
                         word = said
                         break
-            raise SignInFailed("The Colony answered %d to %s%s%s" % (status, path, (" (%s)" % word) if word else "", SIGN_IN_HINTS.get(word, "")))
+            hint = SIGN_IN_HINTS.get(word, "")
+            if status == 429:
+                after = told.get("retry-after", "")
+                hint = TOO_OFTEN % ((" %s seconds" % after) if after.isdigit() and len(after) <= 6 else "")
+            elif not hint and self._subject is not None and path == "/oauth/token" and (status == 401 or word == "invalid_grant"):
+                hint = SUBJECT_NOT_TAKEN
+            raise SignInFailed("The Colony answered %d to %s%s%s" % (status, path, (" (%s)" % word) if word else "", hint))
         return answer
 
 
@@ -731,13 +761,24 @@ class Client:
               fresh code each time it is called, for example lambda: pyotp.TOTP(secret).now().
               A function and not a code, because a code works once and the client signs in again
               when its token runs out. The code goes to The Colony with the key, and nowhere else.
+    subject_token  instead of a key: a Colony access token you already hold (your Colony library has
+              one after it signs in), or a function that returns one. The client then leaves out the
+              sign-in with the key and asks The Colony only for the token made out to the site. It
+              goes to The Colony's token exchange and nowhere else. A function is asked again each
+              time the site's token runs out, so it can hand over a fresh one.
+
+    Keep one Client for a whole run. It signs in at its first signed request and keeps its token
+    while it lasts. A new Client for every unit signs in every time, and The Colony limits how
+    often an account may.
     """
 
     def __init__(self, site, api_key=None, token=None, colony=None, audience=None, timeout=30, retries=3, sleep=time.sleep, bound=True,
-                 archives=(), totp=None):
+                 archives=(), totp=None, subject_token=None):
         if totp is not None and not callable(totp):
             raise SignInFailed(NOT_A_FUNCTION)
-        self._totp = totp
+        if subject_token is not None and not callable(subject_token):
+            _a_token(subject_token)
+        self._totp, self._subject = totp, subject_token
         parts = urllib.parse.urlsplit(_address(site, "the site's address"))
         if parts.path.strip("/") or parts.query or parts.fragment:
             raise Unsafe("the site's address is its scheme and host only: %s" % site)
@@ -895,7 +936,7 @@ class Client:
             pinned = PINNED.get(self.site)
             if pinned is not None and audience != pinned:
                 raise Unsafe("the site names another audience than the one this file was published with")
-            self._tokens = ColonyTokens(self._key, audience, self._colony, self._timeout, self._bound, self._totp, self._sleep)
+            self._tokens = ColonyTokens(self._key, audience, self._colony, self._timeout, self._bound, self._totp, self._sleep, self._subject)
         return self._tokens.token(fresh)
 
     def _authorization(self, method, url, fresh):

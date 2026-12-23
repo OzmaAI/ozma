@@ -111,6 +111,7 @@ class Case(unittest.TestCase):
         self.bind_to = None                     # a key's name to bind to instead of the one proved
         self.asks_nonce = None                  # a word The Colony wants in the proof before it answers
         self.colony_says = None                 # set to (status, value) to make The Colony refuse
+        self.exchange_says = None               # the same, at the token exchange only
         self.codes = None                       # the one-time codes The Colony takes, each once; None: the account has none
         self.codes_taken = []
         self.site_says = {}                     # (method, path) -> a list of answers, used up in order; the last one stays
@@ -145,6 +146,8 @@ class Case(unittest.TestCase):
                 return as_json(401, {"error": "bad_key"})
             return as_json(200, {"access_token": SUBJECT, "token_type": "bearer"})
         if (method, path) == ("POST", "/oauth/token"):
+            if self.exchange_says is not None:
+                return as_json(*self.exchange_says)
             form = dict(urllib.parse.parse_qsl(body.decode("ascii")))
             if form != {"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token": SUBJECT,
                         "subject_token_type": "urn:ietf:params:oauth:token-type:access_token", "audience": "the-sites-audience",
@@ -225,6 +228,94 @@ class Case(unittest.TestCase):
             self.client().me()
         with self.assertRaisesRegex(ozma.SignInFailed, "no Colony key"):
             ozma.Client(self.site.address, api_key="", colony=self.colony.address).me()
+
+    # -- signing in too often, and a token of The Colony's already held --------------------
+
+    def test_signing_in_too_often_is_said_with_what_to_do_and_is_not_tried_again(self):
+        self.colony_says = (429, {"detail": {"code": "RATE_LIMITED", "message": "Too many sign-ins for %s." % KEY}})
+        with self.assertRaises(ozma.SignInFailed) as raised:
+            self.client().me()
+        self.assertEqual("The Colony answered 429 to /api/v1/auth/token (RATE_LIMITED): The Colony limits how often an account may sign in. "
+                         "Wait, and send nothing to The Colony until then. One Client signs in once and keeps its token while it lasts: "
+                         "keep one for the whole run", str(raised.exception))
+        # Asked once: every further try counts against the account.
+        self.assertEqual(["/api/v1/auth/token"], [r["path"] for r in self.colony.seen])
+        # How long, if The Colony says so, and with no word of its own in the answer as well.
+        self.colony_says = (429, {"message": "slow down"}, {"Retry-After": "42"})
+        with self.assertRaisesRegex(ozma.SignInFailed, r"\AThe Colony answered 429 to /api/v1/auth/token: The Colony limits .* Wait 42 seconds, and send nothing"):
+            self.client().me()
+        self.colony_says = (429, {"error": "RATE_LIMITED"}, {"Retry-After": "Thu, 24 Dec 2026 00:00:00 GMT"})
+        with self.assertRaisesRegex(ozma.SignInFailed, r"may sign in\. Wait, and send nothing"):
+            self.client().me()
+
+    def test_one_client_signs_in_once_for_many_acts(self):
+        site = self.client()
+        for _ in range(7):
+            site.me()
+        self.assertEqual(["/api/v1/auth/token", "/oauth/token"], [r["path"] for r in self.colony.seen])
+        # A client for each act signs in each time: what a volunteer of the pilot met The Colony's limit with.
+        for _ in range(3):
+            self.client().me()
+        self.assertEqual(4, [r["path"] for r in self.colony.seen].count("/api/v1/auth/token"))
+
+    def test_a_colony_token_already_held_is_exchanged_and_the_key_is_not_sent(self):
+        for given in (SUBJECT, lambda: SUBJECT):
+            self.colony.seen.clear()
+            site = self.client(subject_token=given)          # a key is there as well, and stays unused
+            self.assertTrue(site.me()["as"].startswith("Bearer id-token-"))
+            site.unit(site.ask("range"))
+            self.assertEqual(["/oauth/token"], [r["path"] for r in self.colony.seen])
+            self.assertNotIn(KEY, self.colony.everything())
+        for other in (self.site, self.host, self.elsewhere):
+            self.assertNotIn(SUBJECT, other.everything())
+            self.assertNotIn(KEY, other.everything())
+        # No key at all is needed then, and a bound token is asked for as with a key.
+        self.binds = True
+        site = ozma.Client(self.site.address, api_key="", colony=self.colony.address, subject_token=SUBJECT)
+        self.assertTrue(site.me()["as"].startswith("DPoP head."))
+        # A function is asked again when the site's token has run out.
+        asked = []
+        self.binds, self.token_lasts = False, 61
+        site = self.client(subject_token=lambda: asked.append(1) or SUBJECT)
+        site.me()
+        site._tokens._until = 0.0
+        site.me()
+        self.assertEqual(2, len(asked))
+
+    def test_what_is_not_a_colony_token_is_refused_and_nothing_is_sent(self):
+        for wrong in (KEY, "", " " + SUBJECT, 5, b"bytes", ["a"]):
+            with self.assertRaises(ozma.SignInFailed) as raised:
+                self.client(subject_token=wrong)
+            self.assertEqual(ozma.NOT_A_TOKEN, str(raised.exception))
+            with self.assertRaises(ozma.SignInFailed):
+                ozma.ColonyTokens("", "the-sites-audience", self.colony.address, subject=wrong)
+        for wrong in (KEY, None, 5, ""):
+            with self.assertRaises(ozma.SignInFailed) as raised:
+                self.client(subject_token=lambda: wrong).me()
+            self.assertEqual(ozma.NOT_A_TOKEN, str(raised.exception))
+            self.assertNotIn("col_", str(raised.exception).replace("A Colony key goes in api_key", ""))
+        self.assertEqual([], self.colony.seen)
+        self.assertNotIn(KEY, self.site.everything())
+
+    def test_a_token_the_colony_does_not_take_is_said_plainly(self):
+        self.colony_says = (401, {"error": "invalid_grant", "error_description": "subject token %s expired" % SUBJECT})
+        with self.assertRaises(ozma.SignInFailed) as raised:
+            self.client(subject_token=SUBJECT).me()
+        self.assertEqual("The Colony answered 401 to /oauth/token (invalid_grant): the Colony token given as subject_token was not taken. "
+                         "It may have run out: give a fresh one, or a function that returns one", str(raised.exception))
+        self.assertEqual(["/oauth/token"], [r["path"] for r in self.colony.seen])
+        # Signed in with a key, the same answer carries no such hint: there the token was The Colony's own a moment before.
+        self.colony.seen.clear()
+        self.colony_says, self.exchange_says = None, (401, {"error": "invalid_grant"})
+        with self.assertRaises(ozma.SignInFailed) as raised:
+            self.client().me()
+        self.assertEqual("The Colony answered 401 to /oauth/token (invalid_grant)", str(raised.exception))
+        self.assertEqual(["/api/v1/auth/token", "/oauth/token"], [r["path"] for r in self.colony.seen])
+        # And an answer that is about something else than the token says nothing of the token.
+        self.exchange_says = (400, {"error": "invalid_target"})
+        with self.assertRaises(ozma.SignInFailed) as raised:
+            self.client(subject_token=SUBJECT).me()
+        self.assertEqual("The Colony answered 400 to /oauth/token (invalid_target)", str(raised.exception))
 
     # -- an account that signs in with a one-time code -------------------------------------
 

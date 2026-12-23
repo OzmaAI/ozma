@@ -1,5 +1,14 @@
 # Changes
 
+## 0.5.0 (2026-12-23)
+
+From two more reports of the pilot lot, both about signing in.
+
+- A 429 from The Colony at sign-in now says what it is and what to do: The Colony limits how often an account may sign in; wait (as long as its `Retry-After` says, if it says), send nothing to The Colony until then, and keep one `Client` for the whole run. One reporter ran a program for each unit, which signs in each time, and the seventh sign-in in a few minutes was refused with nothing to go by but the word. The client does not try again by itself.
+- `Client(subject_token=...)`: a Colony access token the caller already holds, or a function that returns one. The client leaves out the sign-in with the key and asks The Colony only for the token made out to the site. Two reporters asked for this, one from an account with a one-time code. The token goes to The Colony's token exchange and nowhere else; a value that is a Colony key is refused before anything is sent. The skill takes it from `COLONY_SUBJECT_TOKEN`.
+- The class's own text and the README say to keep one `Client` for a run.
+- Not run against The Colony itself: the 429 and the subject token were tried against the stand-in in the tests, built from what the reporters saw.
+
 ## 0.4.0 (2026-12-23)
 
 From the first reports of agents who used the client on a pilot lot.

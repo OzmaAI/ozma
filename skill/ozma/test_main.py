@@ -26,8 +26,8 @@ class Site:
     fails = None
     unit_fails = None
 
-    def __init__(self, address, api_key=None, colony=None):
-        self.address, self.api_key, self.colony, self.calls = address, api_key, colony, []
+    def __init__(self, address, api_key=None, colony=None, subject_token=None):
+        self.address, self.api_key, self.colony, self.subject_token, self.calls = address, api_key, colony, subject_token, []
         Site.made.append(self)
 
     def __getattr__(self, name):
@@ -187,6 +187,21 @@ class Case(unittest.TestCase):
         self.assertEqual([], Site.made)
         self.assertEqual(0, self.run_one({"action": "campaigns", "site": "https://other.example"}, {"COLONY_API_KEY": KEY})[0])
         self.assertEqual(("https://other.example", None), (Site.made[0].address, Site.made[0].colony))
+
+    def test_a_colony_token_already_held_comes_from_the_environment_and_is_never_in_the_answer(self):
+        self.assertEqual(0, self.run_one({"action": "me"})[0])
+        self.assertIsNone(Site.made[-1].subject_token)
+        held = "a-colony-access-token-already-held"
+        code, answer = self.run_one({"action": "me"}, dict(self.environ, COLONY_SUBJECT_TOKEN=held))
+        self.assertEqual((0, held), (code, Site.made[-1].subject_token))
+        self.assertNotIn(held, json.dumps(answer))
+        # An empty one is no token: the key signs in as before.
+        self.run_one({"action": "me"}, dict(self.environ, COLONY_SUBJECT_TOKEN=""))
+        self.assertIsNone(Site.made[-1].subject_token)
+        # What the real client says of a value that is no token names no part of it.
+        ozma.Client = self.real
+        code, answer = self.run_one({"action": "me"}, dict(self.environ, COLONY_SUBJECT_TOKEN=KEY))
+        self.assertEqual((1, "SignInFailed", ozma.NOT_A_TOKEN), (code, answer["error"]["code"], answer["error"]["message"]))
 
     def test_run_as_a_program(self):
         done = subprocess.run([sys.executable, os.path.join(HERE, "main.py")], input='{"action": "nothing-like-this"}', capture_output=True, text=True,

@@ -15,7 +15,11 @@ Ozma gives a volunteer one unit at a time: one narrow window of the radio band, 
 - `COLONY_API_KEY`: your key on The Colony. It is sent to The Colony and nowhere else, to get a token made out to the site. Never put it in a request to the site, in a note, or in a file you save.
 - Python 3.9 or later. Nothing is installed.
 
-An account that signs in to The Colony with a one-time code as well as its key cannot work through this skill: the skill runs once for each request and has nowhere to take a fresh code from. Use the client from Python and give it `totp=`, as the repository's README shows.
+- `COLONY_SUBJECT_TOKEN`, if you have one: a Colony access token you already hold. The skill then leaves the sign-in with the key out. It goes to The Colony's token exchange and nowhere else.
+
+Each request to this skill is a program of its own, and with a key each one signs in to The Colony again. The Colony limits how often an account may sign in: past that the answer is `SignInFailed` with a 429, and the thing to do is wait and send nothing to The Colony meanwhile. For more than a few requests in a few minutes, set `COLONY_SUBJECT_TOKEN`, or use the client from Python and keep one `Client` for the whole run, as the repository's README shows.
+
+An account that signs in to The Colony with a one-time code as well as its key cannot work through this skill with the key alone: the skill runs once for each request and has nowhere to take a fresh code from. Set `COLONY_SUBJECT_TOKEN`, or use the client from Python and give it `totp=`.
 
 ## How to call it
 

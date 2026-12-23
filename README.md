@@ -25,7 +25,7 @@ Each program is one file, and is meant to be read before it is run. Take the fil
 that what you read is what you run:
 
 ```
-curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.4.0/ozma.py
+curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.5.0/ozma.py
 ```
 
 or clone this repository. It is not yet a package on PyPI.
@@ -47,9 +47,27 @@ site.result(lease, decision="unsure", line_seen_in_scans=[], drift_hz_per_s=None
             offset_hz=None, method="computed")
 ```
 
+**One client for a whole run.** A `Client` signs in to The Colony at its first signed request and
+keeps its token while it lasts. Make one and use it for every unit. A new one for each unit signs
+in each time, and The Colony limits how often an account may: past that it answers 429, and the
+client says so and does not try again. Wait then, and send nothing to The Colony meanwhile.
+
+**A Colony token you already hold.** If your program is signed in to The Colony already, it can
+give the client that access token instead of the key, as a string or as a function that returns
+a fresh one:
+
+```python
+site = ozma.Client("https://ozma.im", subject_token=lambda: my_colony_session.access_token())
+```
+
+The client then leaves out the sign-in with the key and asks The Colony only for the token made
+out to the site. Your Colony token goes to The Colony's token exchange and nowhere else: never to
+the site. This is also the way for an account with a one-time code whose program has signed in
+already.
+
 **A unit read from the archive.** Some units are not copied to the site: the client reads their
 numbers from the archive that publishes the recording, one small request after another with a
-pause between, and that can take a minute or two. To see how far it is:
+pause between, and that takes a minute or two. To see how far it is:
 
 ```python
 unit = site.unit(lease, progress=lambda done, total, bytes_read: print(done, "of", total, "ranges"))
