@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- The client can be built as a package named `ozma`: `pyproject.toml`, with the version read from `ozma.py` and no dependency. The wheel holds two files, `ozma.py` and the ledger checker as `ozma_check_ledger.py` (command `ozma-check-ledger`), byte for byte the files of this repository. Nothing in the client changed.
+- `tools/verify_built_wheel.py` looks at a built wheel before it is uploaded and refuses one that is not exactly that. Shown to refuse: a wrong version, one changed byte in either file, an extra module, a dependency, another licence, an older Python, a missing checker, a broken command.
+- A `package` job builds and checks the package on every push. A `publish` workflow offers a tagged version to PyPI by trusted publishing, after a maintainer's approval. `RELEASING.md` is the procedure.
+- Not on PyPI yet: no version has been published.
+
 ## 0.5.0 (2026-12-23)
 
 From two more reports of the pilot lot, both about signing in.

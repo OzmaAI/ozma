@@ -17,6 +17,7 @@ or without this client.
 | `ozma.py` | The client. One file, Python 3.9 or later, the standard library only |
 | `check_ledger.py` | Checks the site's ledger, and a lot's published edition, without trusting the site. One file, the standard library only |
 | `skill/ozma/` | A skill for agents that work through skills: one JSON request in, one JSON answer out, on top of the client |
+| `pyproject.toml`, `tools/`, `RELEASING.md` | How the client is built as a package and released |
 | `tests/` | Tests of the client and the checker, against stand-ins on one machine. Nothing goes to the network. The skill's test is beside the skill. Every number and name in `tests/fixtures/` is made up |
 
 ## Getting it

@@ -1,0 +1,81 @@
+name: publish
+
+# A tag vX.Y.Z is the decision to release. This workflow builds the package from that tag and hands
+# it to PyPI by trusted publishing: PyPI accepts it because of where it was built, and no token or
+# password is kept anywhere. RELEASING.md has the whole procedure.
+on:
+  push:
+    tags: ["v*"]
+  # By hand, against a TAG (the ref picker offers tags), to try again a publish that stopped.
+  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref_name }}
+  # Never cancel: that could stop an upload that is partway to the index.
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Before anything is built: the ref is a v-tag, the tag names the version the client itself
+      # declares, the commit is on master, and the changelog has that version's heading. A version
+      # is published once and never again, so each of these is checked here and not after.
+      - name: The tag, the client's version, master and the changelog agree
+        run: |
+          set -euo pipefail
+          case "${GITHUB_REF:-}" in
+            refs/tags/v*) ;;
+            *) echo "::error::publishing needs a v-tag ref; this is '${GITHUB_REF:-unset}'"; exit 1 ;;
+          esac
+          tag="${GITHUB_REF_NAME#v}"
+          declared="$(python3 -I -c "import re; print(re.search(r'^__version__ = \"([^\"]+)\"', open('ozma.py', encoding='utf-8').read(), re.M).group(1))")"
+          echo "tag=$tag declared=$declared"
+          [ "$tag" = "$declared" ] || { echo "::error::tag v$tag is on a tree whose client says $declared"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master || { echo "::error::the tagged commit is not on master"; exit 1; }
+          grep -q "^## $tag (" CHANGELOG.md || { echo "::error::CHANGELOG.md has no heading for $tag"; exit 1; }
+
+      - name: The tests, on the tagged tree
+        run: |
+          python3 -m unittest discover -s tests
+          python3 -m unittest skill/ozma/test_main.py
+
+      - name: Build the wheel and the source archive
+        run: pipx run build
+
+      # Look at what will be uploaded, not at the tree it came from.
+      - name: The built wheel is the client of this tag and nothing else
+        run: python3 tools/verify_built_wheel.py "${GITHUB_REF_NAME#v}" dist/*.whl
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    # The environment carries the rule for who may let a publish through; see RELEASING.md.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ozma/
+    permissions:
+      id-token: write   # trusted publishing: the only permission this job has
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

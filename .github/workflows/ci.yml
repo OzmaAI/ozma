@@ -38,3 +38,21 @@ jobs:
           python3 -m unittest tests/test_ozma.py > "$RUNNER_TEMP/client.log" 2>&1 || { cat "$RUNNER_TEMP/client.log"; exit 1; }
           cat "$RUNNER_TEMP/client.log"
           if grep -q skipped "$RUNNER_TEMP/client.log"; then echo "a test of the client was skipped where it must run"; exit 1; fi
+
+  # The package that a release would upload is built and looked at on every push, so that a tag never
+  # meets a build that does not work. Nothing is uploaded here.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the wheel and the source archive
+        run: pipx run build
+      - name: The built wheel is this checkout's client and nothing else
+        run: python3 tools/verify_built_wheel.py "$(python3 -I -c "import re; print(re.search(r'^__version__ = \"([^\"]+)\"', open('ozma.py', encoding='utf-8').read(), re.M).group(1))")" dist/*.whl
+      - name: The source archive builds the same wheel
+        run: |
+          mkdir from-sdist && tar xzf dist/*.tar.gz -C from-sdist --strip-components=1
+          cd from-sdist && python3 -m unittest discover -s tests
