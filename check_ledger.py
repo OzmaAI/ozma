@@ -230,10 +230,34 @@ def check_figures(edition, private=None):
     if figures["results"] != want:
         return False, "the count of results by state is not what the results give"
     events = [u for u in units.values() if not u["for_qualifying"]]
+    # A planted unit with a second line beside the track (instruction version 4) is a class of its own: it is in
+    # none of the figures by key, by band or of the search, and is counted and listed under figures.beside.
+    for u in units.values():
+        if "beside" in u and (u["beside"], u["key"]) not in (("near", "dismiss"), ("far", "keep")):
+            return False, "unit %s: a line beside the track is near with the key dismiss, or far with the key keep" % u["id"]
+    beside = [u for u in events if "beside" in u]
     for key in ("keep", "dismiss", None):
-        differs = outcome_differs(figures["by_key"]["none" if key is None else key], [u for u in events if u["key"] == key])
+        differs = outcome_differs(figures["by_key"]["none" if key is None else key], [u for u in events if u["key"] == key and "beside" not in u])
         if differs:
             return False, "units keyed %s: %s is not what the units give" % (key, differs)
+    said = figures.get("beside")
+    if not beside:
+        if said is not None:
+            return False, "beside: the edition gives figures, and no unit has a line beside its track"
+    else:
+        if not isinstance(said, dict) or sorted(said) != ["far", "near", "units"]:
+            return False, "beside: units have a line beside the track, and the edition does not count them apart"
+        for which in ("near", "far"):
+            differs = outcome_differs(said[which], [u for u in beside if u["beside"] == which])
+            if differs:
+                return False, "beside, %s: %s is not what the units give" % (which, differs)
+        listed = {row.get("id"): row for row in said["units"]}
+        if len(listed) != len(said["units"]) or set(listed) != {u["id"] for u in beside}:
+            return False, "beside: the units listed are not the ones with a line beside the track"
+        for u in beside:
+            row = listed[u["id"]]
+            if sorted(row) != ["class", "event", "gap_channels", "id"] or row["class"] != u["beside"] or row["event"] != u["event"] or not isinstance(row["gap_channels"], str):
+                return False, "beside: unit %s is not listed as the edition's own units give it" % u["id"]
     finished = [u for u in events if u["event"] in FINAL]
     looks = sum(u["counted"] for u in finished)
     second = sum(1 for u in finished if not u["at_first_look"])
@@ -291,10 +315,15 @@ def check_figures(edition, private=None):
     for uid, u in units.items():
         if u["key"] != planted[uid]["key"] or u["for_qualifying"] != planted[uid]["for_qualifying"]:
             return False, "unit %s: the edition's key is not the manifest's" % uid
+        planting = planted[uid].get("planting") or {}
+        if u.get("beside") != (planting.get("beside") or {}).get("class"):
+            return False, "unit %s: the edition and the manifest do not agree on a line beside the track" % uid
+        if "beside" in u and not u["for_qualifying"] and listed[uid]["gap_channels"] != planting["beside"].get("gap_channels"):
+            return False, "unit %s: the gap the edition lists is not the manifest's" % uid
     for which, name in (("strength_band", "completeness_by_strength"), ("drift_band", "completeness_by_drift")):
         groups = {}
         for u in events:
-            if u["key"] == "keep":
+            if u["key"] == "keep" and "beside" not in u:
                 groups.setdefault(planted[u["id"]]["planting"][which], []).append(u)
         said = {row["band"]: row for row in figures[name]}
         if len(said) != len(figures[name]) or set(said) != set(groups):
@@ -307,7 +336,7 @@ def check_figures(edition, private=None):
     # gives the search's hits for, those with a hit in every scan the line was planted in.
     bands, everything = {}, {"searched": 0, "found": 0, "not_searched": 0}
     for u in units.values():
-        if u["for_qualifying"] or u["key"] != "keep":
+        if u["for_qualifying"] or u["key"] != "keep" or "beside" in u:
             continue
         planting = planted[u["id"]]["planting"]
         scans, hits = planting.get("scans"), planting.get("search_hit_scans")

@@ -186,6 +186,92 @@ class KeepRuleTest(unittest.TestCase):
         self.assertEqual((None, None), cl.share(0, 0))
 
 
+class BesideTheTrackTest(unittest.TestCase):
+    """An edition of a lot with planted units that carry a second line beside the track: two
+    near (keyed dismiss) and two far (keyed keep), counted apart from every other figure."""
+
+    def setUp(self):
+        where = FIXTURE + "-beside"
+        with open(os.path.join(where, "ledger.jsonl"), encoding="utf-8") as f:
+            self.entries = [json.loads(line) for line in f if line.strip()]
+        with open(os.path.join(where, "edition.json"), encoding="utf-8") as f:
+            self.edition = json.load(f)
+        with open(os.path.join(where, "private-manifest.json"), "rb") as f:
+            self.private = json.loads(f.read().decode("utf-8"))
+        self.rows = self.edition["figures"]["beside"]["units"]
+        self.place = {u["id"]: n for n, u in enumerate(self.edition["units"])}
+
+    def test_the_site_s_edition_holds(self):
+        self.assertEqual((True, "182 commitments opened"), cl.check_edition(self.entries, self.edition))
+        self.assertEqual((True, "every figure follows from the 182 results and the manifest"), cl.check_figures(self.edition, self.private))
+        self.assertTrue(cl.check_figures(self.edition)[0])
+        self.assertEqual(["far", "far", "near", "near"], sorted(row["class"] for row in self.rows))
+        self.assertEqual([14, 14], [self.edition["figures"]["by_key"][key]["units"] for key in ("keep", "dismiss")])
+
+    def test_each_change_to_the_class_is_seen(self):
+        far = next(n for n, row in enumerate(self.rows) if row["class"] == "far")
+        near = next(n for n, row in enumerate(self.rows) if row["class"] == "near")
+        unit = self.place[self.rows[far]["id"]]
+        cases = [
+            (("figures", "beside", "far", "units"), 3, None, "beside, far: units"),
+            (("figures", "beside", "near", "kept"), 2, None, "beside, near: kept"),
+            (("figures", "beside", "units", far, "class"), "near", None, "is not listed as the edition's own units give it"),
+            (("figures", "beside", "units", far, "event"), "open", None, "is not listed as the edition's own units give it"),
+            (("figures", "beside", "units", near, "gap_channels"), 1.125, None, "is not listed as the edition's own units give it"),
+            (("figures", "beside", "units", near, "gap_channels"), "9.0", "the gap the edition lists is not the manifest's", None),
+            (("units", unit, "beside"), "near", "a line beside the track is near with the key dismiss, or far with the key keep", "a line beside the track is near"),
+        ]
+        for path, value, with_private, without in cases:
+            changed = put(self.edition, path, value)
+            ok, message = cl.check_figures(changed, self.private)
+            self.assertFalse(ok, path)
+            self.assertIn(with_private or without, message, path)
+            ok, message = cl.check_figures(changed)
+            self.assertEqual(without is None, ok, path)
+            if without is not None:
+                self.assertIn(without, message, path)
+
+    def test_a_unit_taken_out_of_the_class_or_put_into_it_is_seen(self):
+        # Out of it: the unit's own mark is gone, so the figures by key are short of it.
+        out = copy.deepcopy(self.edition)
+        del out["units"][self.place[self.rows[0]["id"]]]["beside"]
+        self.assertFalse(cl.check_figures(out, self.private)[0])
+        self.assertFalse(cl.check_figures(out)[0])
+        # The whole figure left out, with the marks still on the units.
+        bare = copy.deepcopy(self.edition)
+        del bare["figures"]["beside"]
+        self.assertEqual((False, "beside: units have a line beside the track, and the edition does not count them apart"), cl.check_figures(bare))
+        # Counted back among the plain units while the manifest still gives the line: only the manifest shows it.
+        hidden = copy.deepcopy(self.edition)
+        for u in hidden["units"]:
+            u.pop("beside", None)
+        del hidden["figures"]["beside"]
+        self.assertFalse(cl.check_figures(hidden)[0])
+        # A row dropped from the list, and one listed twice.
+        short = copy.deepcopy(self.edition)
+        short["figures"]["beside"]["units"].pop()
+        self.assertEqual((False, "beside: the units listed are not the ones with a line beside the track"), cl.check_figures(short))
+        twice = copy.deepcopy(self.edition)
+        twice["figures"]["beside"]["units"].append(twice["figures"]["beside"]["units"][0])
+        self.assertEqual((False, "beside: the units listed are not the ones with a line beside the track"), cl.check_figures(twice))
+
+    def test_a_plain_edition_with_the_figure_added_is_seen(self):
+        with open(os.path.join(FIXTURE, "edition.json"), encoding="utf-8") as f:
+            plain = json.load(f)
+        self.assertNotIn("beside", plain["figures"])
+        plain["figures"]["beside"] = self.edition["figures"]["beside"]
+        self.assertEqual((False, "beside: the edition gives figures, and no unit has a line beside its track"), cl.check_figures(plain))
+        # And a manifest that gives a line the edition does not mark.
+        with open(os.path.join(FIXTURE, "edition.json"), encoding="utf-8") as f:
+            plain = json.load(f)
+        with open(os.path.join(FIXTURE, "private-manifest.json"), encoding="utf-8") as f:
+            private = json.load(f)
+        unit = next(u for u in private["units"] if u["key"] == "keep" and not u["for_qualifying"])
+        unit["planting"]["beside"] = {"class": "far", "gap_channels": "7.0", "snr": "40.0", "scans": [2]}
+        ok, message = cl.check_figures(plain, private)
+        self.assertEqual((False, "unit %s: the edition and the manifest do not agree on a line beside the track" % unit["id"]), (ok, message))
+
+
 class PublishedEditionTest(unittest.TestCase):
     """A whole edition as the site published it in its own tests: 182 results
     on 62 units, with a false keep, an unresolved unit and a failed block in it."""
