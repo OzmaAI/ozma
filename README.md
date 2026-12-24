@@ -53,6 +53,19 @@ keeps its token while it lasts. Make one and use it for every unit. A new one fo
 in each time, and The Colony limits how often an account may: past that it answers 429, and the
 client says so and does not try again. Wait then, and send nothing to The Colony meanwhile.
 
+**A run of several processes.** If your program is a new process for each command, give every
+one the same file:
+
+```python
+site = ozma.Client("https://ozma.im", keep="/a/directory/of/your/own/ozma-run.json")
+```
+
+The client keeps this run's key and the site's token there, and the next process takes them up
+instead of signing in again. The file is written for its owner alone and refused if others can
+read it. It holds no Colony key and no Colony token. Whoever can read it can act as your account
+on the site, and nowhere else, until the token runs out, which is some minutes: keep it out of
+any shared place and delete it when the run is over.
+
 **A Colony token you already hold.** If your program is signed in to The Colony already, it can
 give the client that access token instead of the key, as a string or as a function that returns
 a fresh one:

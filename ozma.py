@@ -73,6 +73,7 @@ USER_AGENT = "ozma.py/" + __version__
 ARCHIVES = (re.compile(r"\Ahttps://bldata\.berkeley\.edu/[^?#\s]+\Z"),
             re.compile(r"\Ahttps?://blpd\d{1,2}\.ssl\.berkeley\.edu/[^?#\s]+\Z"))
 SOURCE_FORMAT = "ozma-source-v1"
+KEPT_FORMAT = "ozma-kept-sign-in-v1"
 MAX_SOURCE_BYTES = 64 * 1024 * 1024       # of an archive's bytes, for one unit
 MAX_SOURCE_RANGES = 4096
 MAX_WAIT_S = 90                      # the longest this client waits when the site says to: too many requests, or a release
@@ -287,7 +288,7 @@ class ColonyTokens:
     key, and The Colony binds the token to that key. `bound` then says whether it did.
     """
 
-    def __init__(self, api_key, audience, colony=COLONY, timeout=30, bound=True, totp=None, sleep=time.sleep, subject=None):
+    def __init__(self, api_key, audience, colony=COLONY, timeout=30, bound=True, totp=None, sleep=time.sleep, subject=None, keep=None):
         if subject is not None and not callable(subject):
             _a_token(subject)
         if subject is None and not api_key:
@@ -303,6 +304,46 @@ class ColonyTokens:
         self._token, self._until = None, 0.0
         self.proof_key = ProofKey() if bound else None
         self.bound = False
+        self._keep = keep
+        if keep is not None:
+            self._restore()
+
+    def _restore(self):
+        """Take up the run a kept file holds: its key, and its token if that still lasts. Anything else in the file is left."""
+        try:
+            with open(self._keep, encoding="utf-8") as f:
+                if os.name == "posix" and os.fstat(f.fileno()).st_mode & 0o077:
+                    raise SignInFailed("the kept sign-in can be read by others on this machine: %s. Make it yours alone (mode 600), or delete it" % self._keep)
+                kept = json.load(f)
+        except FileNotFoundError:
+            return
+        except (ValueError, UnicodeDecodeError):
+            return                                   # not a file of ours, or cut short: a new sign-in writes it again
+        d, token, until = (kept.get(k) for k in ("key", "token", "until")) if isinstance(kept, dict) else (None, None, None)
+        if not isinstance(kept, dict) or kept.get("format") != KEPT_FORMAT or kept.get("audience") != self._audience or kept.get("colony") != self._colony \
+                or (d is None) != (self.proof_key is None):
+            return                                   # made for another site, another Colony or another way of signing in
+        if d is not None:
+            if not isinstance(d, str) or not re.match(r"\A[0-9a-f]{64}\Z", d) or not 0 < int(d, 16) < _N:
+                return
+            self.proof_key = ProofKey(int(d, 16))
+        if isinstance(token, str) and token and isinstance(until, (int, float)) and not isinstance(until, bool) and time.time() < until:
+            try:
+                self.bound = self._bound_to(token)
+            except SignInFailed:
+                return
+            self._token, self._until = token, float(until)
+
+    def _save(self):
+        """Write the run's key and its token where the next process finds them: a file that only its owner can read."""
+        kept = {"format": KEPT_FORMAT, "audience": self._audience, "colony": self._colony, "token": self._token, "until": self._until,
+                "key": None if self.proof_key is None else "%064x" % self.proof_key._d}
+        beside = "%s.%d.tmp" % (self._keep, os.getpid())
+        with os.fdopen(os.open(beside, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+        if os.name == "posix":
+            os.chmod(beside, 0o600)
+        os.replace(beside, self._keep)
 
     def authorization(self, method, url, fresh=False):
         """The headers that sign one request to the site: the token, and a proof for this request if the token is bound."""
@@ -315,6 +356,8 @@ class ColonyTokens:
         if self._token is None or fresh or time.time() >= self._until:
             self._token, lasts = self._ask()
             self._until = time.time() + max(30, lasts - 60)
+            if self._keep is not None:
+                self._save()
         return self._token
 
     def _code(self):
@@ -767,13 +810,24 @@ class Client:
               goes to The Colony's token exchange and nowhere else. A function is asked again each
               time the site's token runs out, so it can hand over a fresh one.
 
+    keep      for a program that runs as several processes, one after another: the path of a file
+              in which the client keeps this run's key and the site's token, and from which the next
+              process takes them up, so that it does not sign in again while the token lasts. The
+              file is written for its owner alone (mode 600) and refused if others can read it.
+              It holds no Colony key and no Colony token; whoever can read it can act as your
+              account on the site, and nowhere else, until the token runs out: some minutes.
+              Delete it when the run is over. Not with `token=`.
+
     Keep one Client for a whole run. It signs in at its first signed request and keeps its token
     while it lasts. A new Client for every unit signs in every time, and The Colony limits how
     often an account may.
     """
 
     def __init__(self, site, api_key=None, token=None, colony=None, audience=None, timeout=30, retries=3, sleep=time.sleep, bound=True,
-                 archives=(), totp=None, subject_token=None):
+                 archives=(), totp=None, subject_token=None, keep=None):
+        if keep is not None and (not isinstance(keep, (str, os.PathLike)) or not str(keep) or token is not None):
+            raise SignInFailed("keep is the path of a file for this run's sign-in, and goes with a key or subject_token, not with token=")
+        self._keep = None if keep is None else os.fspath(keep)
         if totp is not None and not callable(totp):
             raise SignInFailed(NOT_A_FUNCTION)
         if subject_token is not None and not callable(subject_token):
@@ -936,7 +990,7 @@ class Client:
             pinned = PINNED.get(self.site)
             if pinned is not None and audience != pinned:
                 raise Unsafe("the site names another audience than the one this file was published with")
-            self._tokens = ColonyTokens(self._key, audience, self._colony, self._timeout, self._bound, self._totp, self._sleep, self._subject)
+            self._tokens = ColonyTokens(self._key, audience, self._colony, self._timeout, self._bound, self._totp, self._sleep, self._subject, self._keep)
         return self._tokens.token(fresh)
 
     def _authorization(self, method, url, fresh):

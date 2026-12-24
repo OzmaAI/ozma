@@ -11,6 +11,7 @@ import os
 import struct
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -257,6 +258,93 @@ class Case(unittest.TestCase):
         for _ in range(3):
             self.client().me()
         self.assertEqual(4, [r["path"] for r in self.colony.seen].count("/api/v1/auth/token"))
+
+    def test_a_run_of_several_processes_keeps_one_sign_in_in_a_file_of_its_own(self):
+        import stat, tempfile
+        where = tempfile.mkdtemp(prefix="ozma-keep-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(where))
+        kept = os.path.join(where, "run.json")
+        asked = lambda: [r["path"] for r in self.colony.seen]
+        self.binds = True
+        first = self.client(keep=kept)
+        first.me()
+        self.assertEqual(["/api/v1/auth/token", "/oauth/token"], asked())
+        self.assertTrue(first._tokens.bound)
+        self.assertEqual(0o600, stat.S_IMODE(os.stat(kept).st_mode))
+        self.assertEqual([], [n for n in os.listdir(where) if n != "run.json"])
+        with open(kept, encoding="utf-8") as f:
+            text = f.read()
+        # The file holds the run's key and the site's token, and nothing of The Colony's.
+        self.assertNotIn(KEY, text)
+        self.assertNotIn(SUBJECT, text)
+        self.assertEqual({"format", "audience", "colony", "token", "until", "key"}, set(json.loads(text)))
+        # The next process takes the run up: the same key, the same token, and nothing asked of The Colony.
+        second = self.client(keep=kept)
+        second.me()
+        second.me()
+        self.assertEqual(2, len(asked()))
+        self.assertEqual(first._tokens.proof_key.thumbprint, second._tokens.proof_key.thumbprint)
+        self.assertTrue(second._tokens.bound)
+        self.assertEqual(first._tokens._token, second._tokens._token)
+        # A token that has run out is asked for again, with the run's own key still.
+        old = json.loads(text)
+        with open(kept, "w", encoding="utf-8") as f:
+            json.dump(dict(old, until=time.time() - 1), f)
+        third = self.client(keep=kept)
+        third.me()
+        self.assertEqual(4, len(asked()))
+        self.assertEqual(first._tokens.proof_key.thumbprint, third._tokens.proof_key.thumbprint)
+        with open(kept, encoding="utf-8") as f:
+            self.assertGreater(json.load(f)["until"], time.time())
+        # A file that others on the machine can read is refused, and says what to do.
+        os.chmod(kept, 0o644)
+        with self.assertRaises(ozma.SignInFailed) as caught:
+            self.client(keep=kept).me()
+        self.assertIn("can be read by others on this machine", str(caught.exception))
+        self.assertEqual(4, len(asked()))
+        os.chmod(kept, 0o600)
+        # A file made for another site, or another Colony, or that is no file of ours, is not taken up: a new key, a new sign-in.
+        for wrong in (dict(old, audience="another-site"), dict(old, colony="https://elsewhere.example"), dict(old, format="something-else"),
+                      dict(old, key="00" * 32), dict(old, key=None), ["not", "ours"]):
+            with open(kept, "w", encoding="utf-8") as f:
+                json.dump(wrong, f)
+            before = len(asked())
+            other = self.client(keep=kept)
+            other.me()
+            self.assertEqual(before + 2, len(asked()), wrong)
+            self.assertNotEqual(first._tokens.proof_key.thumbprint, other._tokens.proof_key.thumbprint, wrong)
+        with open(kept, "w", encoding="utf-8") as f:
+            f.write("{cut short")
+        before = len(asked())
+        self.client(keep=kept).me()
+        self.assertEqual(before + 2, len(asked()))
+        # A kept token that names another key than the kept one is not used.
+        with open(kept, encoding="utf-8") as f:
+            now = json.load(f)
+        with open(kept, "w", encoding="utf-8") as f:
+            json.dump(dict(now, key=old["key"]), f)
+        self.assertIsNone(ozma.ColonyTokens(KEY, "the-sites-audience", self.colony.address, keep=kept)._token)
+        before = len(asked())
+        self.client(keep=kept).me()
+        self.assertEqual(before + 2, len(asked()))
+        # It goes with a key or a Colony token, and not with a token the caller made.
+        for wrong in ({"token": "a-token"}, {"keep": ""}, {"keep": 7}):
+            with self.assertRaises(ozma.SignInFailed):
+                self.client(**dict({"keep": kept}, **wrong))
+
+    def test_a_kept_sign_in_without_a_key_of_its_own_is_kept_too(self):
+        import tempfile
+        where = tempfile.mkdtemp(prefix="ozma-keep-")
+        self.addCleanup(lambda: __import__("shutil").rmtree(where))
+        kept = os.path.join(where, "run.json")
+        self.client(keep=kept, bound=False).me()
+        with open(kept, encoding="utf-8") as f:
+            self.assertIsNone(json.load(f)["key"])
+        self.client(keep=kept, bound=False).me()
+        self.assertEqual(2, len(self.colony.seen))
+        # Asked for with a key now: the kept one was made without, and is not taken up.
+        self.client(keep=kept).me()
+        self.assertEqual(4, len(self.colony.seen))
 
     def test_a_colony_token_already_held_is_exchanged_and_the_key_is_not_sent(self):
         for given in (SUBJECT, lambda: SUBJECT):

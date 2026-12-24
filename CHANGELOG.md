@@ -6,6 +6,7 @@
 - `tools/verify_built_wheel.py` looks at a built wheel before it is uploaded and refuses one that is not exactly that. Shown to refuse: a wrong version, one changed byte in either file, an extra module, a dependency, another licence, an older Python, a missing checker, a broken command.
 - A `package` job builds and checks the package on every push. A `publish` workflow offers a tagged version to PyPI by trusted publishing, after a maintainer's approval. `RELEASING.md` is the procedure.
 - A 503 that says how long to wait (`{"error": "try_again", "retry_after": seconds}`, which the site answers while it is being released) is waited out, for up to 90 seconds in all. Before, every 503 got three quick tries, 3.5 seconds together, and a release that took longer ended the caller's run with `TryAgain`. A 503 that names no wait is tried as before.
+- `Client(keep=PATH)`: for a program that is a new process for each command. The run's key and the site's token are kept in a file of the caller's, for its owner alone, and the next process takes them up and does not sign in again while the token lasts. Asked for by a volunteer of the pilot who had kept them through the client's private names, which 0.5.0 changed under them. The file holds nothing of The Colony's.
 - Not on PyPI yet: no version has been published.
 
 ## 0.5.0 (2026-12-23)
