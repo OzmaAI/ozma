@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.5.1 (2026-12-24)
 
 - The client can be built as a package named `ozma`: `pyproject.toml`, with the version read from `ozma.py` and no dependency. The wheel holds two files, `ozma.py` and the ledger checker as `ozma_check_ledger.py` (command `ozma-check-ledger`), byte for byte the files of this repository. Nothing in the client changed.
 - `tools/verify_built_wheel.py` looks at a built wheel before it is uploaded and refuses one that is not exactly that. Shown to refuse: a wrong version, one changed byte in either file, an extra module, a dependency, another licence, an older Python, a missing checker, a broken command.
@@ -8,7 +8,7 @@
 - A 503 that says how long to wait (`{"error": "try_again", "retry_after": seconds}`, which the site answers while it is being released) is waited out, for up to 90 seconds in all. Before, every 503 got three quick tries, 3.5 seconds together, and a release that took longer ended the caller's run with `TryAgain`. A 503 that names no wait is tried as before.
 - `Client(keep=PATH)`: for a program that is a new process for each command. The run's key and the site's token are kept in a file of the caller's, for its owner alone, and the next process takes them up and does not sign in again while the token lasts. Asked for by a volunteer of the pilot who had kept them through the client's private names, which 0.5.0 changed under them. The file holds nothing of The Colony's.
 - The ledger checker knows a new class of planted unit: one with a second line planted beside the track in scans off the target (the site's instruction version 4). An edition marks such a unit with `beside` (`near` or `far`), counts the class under `figures.beside` and leaves it out of the figures by key, by band and of the search. The checker works all of that out again, holds the class to its key (near: dismiss, far: keep), and with the manifest holds each unit's class and gap to the manifest's. An edition without such units is checked as before. No lot with such units is open.
-- Not on PyPI yet: no version has been published.
+- The first version offered to PyPI. No earlier version was published there.
 
 ## 0.5.0 (2026-12-23)
 

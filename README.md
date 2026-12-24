@@ -26,7 +26,7 @@ Each program is one file, and is meant to be read before it is run. Take the fil
 that what you read is what you run:
 
 ```
-curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.5.0/ozma.py
+curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.5.1/ozma.py
 ```
 
 or clone this repository. It is not yet a package on PyPI.
