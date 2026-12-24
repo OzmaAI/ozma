@@ -75,7 +75,7 @@ ARCHIVES = (re.compile(r"\Ahttps://bldata\.berkeley\.edu/[^?#\s]+\Z"),
 SOURCE_FORMAT = "ozma-source-v1"
 MAX_SOURCE_BYTES = 64 * 1024 * 1024       # of an archive's bytes, for one unit
 MAX_SOURCE_RANGES = 4096
-MAX_WAIT_S = 90                      # the longest this client waits when the site says it has had too many requests
+MAX_WAIT_S = 90                      # the longest this client waits when the site says to: too many requests, or a release
 ARCHIVE_PAUSE_S = 0.1                     # between two requests to an archive: it is someone else's server
 
 
@@ -1005,7 +1005,7 @@ class Client:
         if body is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(body).encode("utf-8")
-        renewed, fresh, tries = False, False, 0
+        renewed, fresh, tries, paused = False, False, 0, 0
         while True:
             if signed:
                 # Made anew at every try: a proof is for one request and is taken once.
@@ -1024,10 +1024,19 @@ class Client:
             if status == 401 and signed and not renewed and self._given is None:
                 renewed = fresh = True         # the token may have run out: one new one, one more try
                 continue
-            if status == 503 and tries < self._retries:
-                tries += 1
-                self._sleep(0.5 * 2 ** (tries - 1))
-                continue
+            if status == 503:
+                # A site that is being released says how long to wait, and is waited for: up to MAX_WAIT_S in all,
+                # however many tries that is. A 503 that names no wait is tried again a few times, quickly.
+                wait = answer.get("retry_after") if isinstance(answer, dict) else None
+                if isinstance(wait, int) and not isinstance(wait, bool) and 1 <= wait <= MAX_WAIT_S:
+                    if paused + wait <= MAX_WAIT_S:
+                        paused += wait
+                        self._sleep(wait)
+                        continue
+                elif tries < self._retries:
+                    tries += 1
+                    self._sleep(0.5 * 2 ** (tries - 1))
+                    continue
             if status == 429 and error == "too_many_requests":
                 # The site takes only so many requests a minute from one address, and says how long to wait.
                 wait = answer.get("retry_after")

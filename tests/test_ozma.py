@@ -794,6 +794,33 @@ class Case(unittest.TestCase):
         self.assertEqual([0.5, 1.0, 2.0], self.slept)
         self.assertEqual(4, len([r for r in self.site.seen if r["path"] == "/api/v1/me"]) - 3)
 
+    def test_a_site_that_is_being_released_is_waited_for(self):
+        paused = as_json(503, {"error": "try_again", "retry_after": 10})
+        self.site_says[("GET", "/api/v1/me")] = [paused] * 5 + [as_json(200, {"ok": True})]
+        self.assertEqual({"ok": True}, self.client().me())
+        self.assertEqual([10] * 5, self.slept, "more tries than a 503 without a wait gets: the site said how long")
+        self.assertEqual(1, self.exchanges)
+        # Not for ever: the waits add up to the client's longest wait and no further.
+        del self.slept[:]
+        self.site_says[("GET", "/api/v1/me")] = [paused]
+        with self.assertRaises(ozma.TryAgain):
+            self.client().me()
+        self.assertEqual([10] * 9, self.slept)
+        self.assertLessEqual(sum(self.slept), ozma.MAX_WAIT_S)
+        # A wait that is no whole number of seconds in range is not obeyed: the 503 is tried again as any other.
+        for said in ({"error": "try_again", "retry_after": 86400}, {"error": "try_again", "retry_after": "10"},
+                     {"error": "try_again", "retry_after": 0}, {"error": "try_again", "retry_after": True}):
+            del self.slept[:]
+            self.site_says[("GET", "/api/v1/me")] = [as_json(503, said)]
+            with self.assertRaises(ozma.TryAgain):
+                self.client().me()
+            self.assertEqual([0.5, 1.0, 2.0], self.slept, said)
+        # A pause and then a busy moment: each is counted by its own rule.
+        del self.slept[:]
+        self.site_says[("GET", "/api/v1/me")] = [paused, as_json(503, {"error": "try_again"}), paused, as_json(200, {"ok": True})]
+        self.assertEqual({"ok": True}, self.client().me())
+        self.assertEqual([10, 0.5, 10], self.slept)
+
     def test_too_many_requests_is_waited_out_as_the_site_says(self):
         full = as_json(429, {"error": "too_many_requests", "retry_after": 7})
         self.site_says[("GET", "/api/v1/me")] = [full, as_json(200, {"ok": True})]
