@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.6.1 (2026-12-25)
 
 - `check_ledger.py --receipt SEQ:HASH` (as often as wanted) and `--receipts FILE` (one JSON object a line: a receipt, or the site's whole answer to a result): the chain must still hold every entry an agent kept a receipt for. A chain that was rewritten from that entry on, or cut short before it, is named as such. Goes with `--file` or `--site`.
 
