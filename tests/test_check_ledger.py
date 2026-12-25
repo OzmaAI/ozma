@@ -597,5 +597,233 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(2, subprocess.run(base + ["--review", os.path.join(where, "review.json")], capture_output=True, text=True).returncode)
 
 
+class NoteworthyTest(unittest.TestCase):
+    """An edition as the site published it in its own tests, with results that call their unit
+    noteworthy: K1 and K4 (real, marked by two and by three agents) are listed; K2 (one agent),
+    D3 (planted) and R1 (two marks, one of them in a result that was set aside) are not. Two
+    notes stand beside it."""
+
+    def setUp(self):
+        self.where = FIXTURE + "-noteworthy"
+        with open(os.path.join(self.where, "ledger.jsonl"), encoding="utf-8") as f:
+            self.entries = [json.loads(line) for line in f if line.strip()]
+        with open(os.path.join(self.where, "edition.json"), "rb") as f:
+            self.edition_bytes = f.read()
+        self.edition = json.loads(self.edition_bytes.decode("utf-8"))
+        with open(os.path.join(self.where, "private-manifest.json"), "rb") as f:
+            self.private = json.loads(f.read().decode("utf-8"))
+        with open(os.path.join(self.where, "notes.json"), encoding="utf-8") as f:
+            self.notes = json.load(f)
+        self.marked = [r for r in self.edition["results"] if "noteworthy" in r]
+
+    def changed(self, change):
+        edition = copy.deepcopy(self.edition)
+        change(edition)
+        return edition
+
+    def test_the_site_s_edition_holds(self):
+        self.assertEqual((True, "184 commitments opened"), cl.check_edition(self.entries, self.edition))
+        self.assertEqual((True, "every figure follows from the 184 results and the manifest"), cl.check_figures(self.edition, self.private))
+        self.assertEqual((True, "11 results call their unit noteworthy; 2 real units were marked by 2 or more agents, as listed"), cl.check_noteworthy(self.edition))
+        self.assertEqual(["K1", "K4"], [u["target"] for u in self.edition["noteworthy"]["units"]])
+        self.assertEqual([2, 3], [len(u["marks"]) for u in self.edition["noteworthy"]["units"]])
+        self.assertEqual(11, len(self.marked))
+
+    def test_a_mark_is_committed_to_and_a_result_without_one_commits_as_before(self):
+        by_seq = {e["seq"]: e for e in self.entries}
+        for r in self.edition["results"]:
+            bare = {k: v for k, v in r.items() if k != "noteworthy"}
+            ten = cl.sha(["ozma-result-v1", "salt:" + r["salt"], "unit:" + r["unit"], "account:%d" % r["account"], "decision:" + r["decision"],
+                          "line_seen_in_scans:" + ",".join(str(n) for n in r["line_seen_in_scans"]),
+                          "drift_hz_per_s:" + ("null" if r["drift_hz_per_s"] is None else r["drift_hz_per_s"]),
+                          "offset_hz:" + ("null" if r["offset_hz"] is None else r["offset_hz"]), "method:" + r["method"], "received_at:" + r["received_at"]])
+            self.assertEqual(ten, cl.commitment(bare))
+            self.assertEqual(ten, cl.commitment(dict(bare, noteworthy=None)))
+            self.assertEqual("noteworthy" not in r, by_seq[r["seq"]]["commitment"] == ten, "entry %d" % r["seq"])
+        # A mark changed, taken away or added after the fact does not open its entry.
+        seq = self.marked[0]["seq"]
+        plain = next(r["seq"] for r in self.edition["results"] if "noteworthy" not in r and r["state"] == "counted")
+        for name, change in [
+            ("the line", lambda r: r[seq]["noteworthy"].update(says="Nothing to see.")),
+            ("the reason", lambda r: r[seq]["noteworthy"].update(reason="other" if r[seq]["noteworthy"]["reason"] != "other" else "data_fault")),
+            ("taken away", lambda r: r[seq].pop("noteworthy")),
+        ]:
+            edition = self.changed(lambda e: change({r["seq"]: r for r in e["results"]}))
+            self.assertEqual((False, "entry %d does not commit to the result the edition gives" % seq), cl.check_edition(self.entries, edition), name)
+        edition = self.changed(lambda e: {r["seq"]: r for r in e["results"]}[plain].update(noteworthy={"reason": "other", "says": "Added later."}))
+        self.assertEqual((False, "entry %d does not commit to the result the edition gives" % plain), cl.check_edition(self.entries, edition))
+
+    def test_the_vectors_with_a_mark(self):
+        # The site's own tests hold its code to these two hashes (tests/Ledger/LedgerBytesTest.php there).
+        with open(os.path.join(os.path.dirname(FIXTURE), "ledger_vectors.json"), encoding="utf-8") as f:
+            vectors = json.load(f)["commitments"]
+        self.assertEqual("d6bdb2054f2e63773c2c8f5ea367aedcaacfd0ab9a1f64313a0d52e977de07be",
+                         cl.commitment(dict(vectors[0]["result"], noteworthy={"reason": "data_fault", "says": "Scan 4 is blank below the middle of the band."})))
+        self.assertEqual("d230d06aa3aa53b0674bd2347560656353f5c08a2b6999c3e57800c6e4e71390",
+                         cl.commitment(dict(vectors[1]["result"], noteworthy={"reason": "regular_structure", "says": "\u00c9venly spaced lines: 8 of them, 120 Hz apart."})))
+
+    def test_each_change_to_the_list_is_seen(self):
+        units = lambda e: e["noteworthy"]["units"]  # noqa: E731
+        k2 = next(u for u in self.edition["units"] if u["target"] == "K2")
+        d3 = next(u for u in self.edition["units"] if u["target"] == "D3")
+        r1 = next(u for u in self.edition["units"] if u["target"] == "R1")
+
+        def listed(unit):
+            results = [r for r in self.edition["results"] if r["unit"] == unit["id"] and "noteworthy" in r]
+            names = {v["account"]: v["username"] for v in self.edition["volunteers"]}
+            return {"unit": unit["id"], "target": unit["target"], "event": unit["event"],
+                    "marks": [dict(account=r["account"], username=names[r["account"]], seq=r["seq"], **r["noteworthy"]) for r in results]}
+
+        self.assertEqual(units(self.edition)[0], listed(next(u for u in self.edition["units"] if u["target"] == "K1")), "the helper builds a row as the site does")
+        cases = [
+            ("a listed unit left out", lambda e: units(e).pop(0), "lists 1 units, and its results give 2"),
+            ("the list emptied", lambda e: units(e).clear(), "lists 0 units, and its results give 2"),
+            ("a unit one agent marked, listed", lambda e: units(e).insert(1, listed(k2)), "lists 3 units, and its results give 2"),
+            ("a planted unit two agents marked, listed", lambda e: units(e).append(listed(d3)), "lists 3 units, and its results give 2"),
+            ("a unit with one mark that counted and one set aside, listed", lambda e: units(e).append(listed(r1)), "lists 3 units, and its results give 2"),
+            ("the order changed", lambda e: units(e).reverse(), "lists 2 units, and its results give 2"),
+            ("a mark left out", lambda e: units(e)[1]["marks"].pop(), "is not listed with the marks its results give"),
+            ("a line changed in the list", lambda e: units(e)[0]["marks"][0].update(says="Nothing to see."), "is not listed with the marks its results give"),
+            ("a reason changed in the list", lambda e: units(e)[0]["marks"][0].update(reason="other"), "is not listed with the marks its results give"),
+            ("a mark given to another agent", lambda e: units(e)[0]["marks"][0].update(account=units(e)[0]["marks"][1]["account"]), "is not listed with the marks its results give"),
+            ("a mark under another name", lambda e: units(e)[0]["marks"][0].update(username="someone-else"), "is not listed with the marks its results give"),
+            ("the marks in another order", lambda e: units(e)[1]["marks"].reverse(), "is not listed with the marks its results give"),
+            ("another target", lambda e: units(e)[0].update(target="K9"), "is not listed with the marks its results give"),
+            ("another event", lambda e: units(e)[0].update(event="dismissed"), "is not listed with the marks its results give"),
+            ("another number of marks asked", lambda e: e["noteworthy"].update(at_least=1), "a unit is listed at 2 marks, since a day"),
+            ("no day", lambda e: e["noteworthy"].update(since=None), "a unit is listed at 2 marks, since a day"),
+            ("a key more", lambda e: e["noteworthy"].update(note="x"), "not a day, a number and a list of units"),
+            ("the list taken out of an edition with marks", lambda e: e.pop("noteworthy"), "calls its unit noteworthy, and the edition has no list"),
+        ]
+        for name, change, why in cases:
+            ok, message = cl.check_noteworthy(self.changed(change))
+            self.assertFalse(ok, name)
+            self.assertIn(why, message, name)
+
+    def test_a_second_mark_by_the_same_agent_is_not_a_second_agent(self):
+        # K2 has one mark. The same agent's mark a second time (as a forged second result would give) lists nothing more.
+        def twice(e):
+            mark = next(r for r in e["results"] if "noteworthy" in r and r["unit"] == "e-0032")
+            e["results"].append(dict(mark, seq=10 ** 6))
+        self.assertTrue(cl.check_noteworthy(self.changed(twice))[0])
+
+        # The same mark by another agent is a second agent, and the list must then hold K2.
+        def by_another(e):
+            mark = next(r for r in e["results"] if "noteworthy" in r and r["unit"] == "e-0032")
+            other = next(v["account"] for v in e["volunteers"] if v["account"] != mark["account"])
+            e["results"].append(dict(mark, seq=10 ** 6, account=other))
+        ok, message = cl.check_noteworthy(self.changed(by_another))
+        self.assertFalse(ok)
+        self.assertIn("lists 2 units, and its results give 3", message)
+
+    def test_a_mark_the_site_would_not_have_taken_is_seen(self):
+        for bad in ({"reason": "aliens", "says": "x"}, {"reason": "other", "says": ""}, {"reason": "other", "says": "x" * 201}, {"reason": "other", "says": "a\nb"},
+                    {"reason": "other", "says": "see HTTP://x.example"}, {"reason": "other", "says": "see www.x.example"}, {"reason": "other"},
+                    {"reason": "other", "says": "x", "more": 1}, "data_fault", None, {"reason": "other", "says": 5}):
+            edition = self.changed(lambda e: next(r for r in e["results"] if "noteworthy" in r).update(noteworthy=bad))
+            ok, message = cl.check_noteworthy(edition)
+            self.assertFalse(ok, bad)
+            self.assertIn("is not a reason from the list and one line", message)
+        self.assertTrue(cl.mark_ok({"reason": "other", "says": "x" * 200}))
+
+    def test_an_edition_from_before_the_field_holds_and_may_carry_no_mark(self):
+        with open(os.path.join(FIXTURE + "-real", "edition.json"), encoding="utf-8") as f:
+            before = json.load(f)
+        self.assertNotIn("noteworthy", before)
+        self.assertEqual((True, "an edition from before a result could call its unit noteworthy"), cl.check_noteworthy(before))
+        before["results"][0]["noteworthy"] = {"reason": "other", "says": "x"}
+        self.assertFalse(cl.check_noteworthy(before)[0])
+
+    def test_the_notes_follow_the_edition_and_one_another(self):
+        self.assertEqual((True, "2 notes beside the edition, each following the one before"), cl.check_notes(self.edition_bytes, self.notes))
+        self.assertEqual(cl.hashlib.sha256(self.edition_bytes).hexdigest(), self.notes["notes"][0]["prev"])
+        self.assertEqual(self.notes["notes"][0]["sha256"], self.notes["notes"][1]["prev"])
+        self.assertIn("\n", self.notes["notes"][0]["text"], "a note of two lines is among them")
+        last = "2:" + self.notes["notes"][1]["sha256"]
+        self.assertTrue(cl.check_notes(self.edition_bytes, self.notes, last)[0])
+        self.assertEqual((True, "0 notes beside the edition, each following the one before"), cl.check_notes(self.edition_bytes, dict(self.notes, notes=[])))
+
+        def remade(notes, place):
+            """What someone who can write the list can do: change a note and make every hash after it again."""
+            digest = notes["edition_sha256"]
+            prev = notes["notes"][place - 2]["sha256"] if place > 1 else digest
+            for note in notes["notes"][place - 1:]:
+                note["prev"] = prev
+                note["sha256"] = cl.note_hash(digest, note)
+                prev = note["sha256"]
+            return notes
+
+        def change(what):
+            notes = copy.deepcopy(self.notes)
+            what(notes)
+            return notes
+
+        cases = [
+            ("a text changed", lambda n: n["notes"][0].update(text="Nothing was wrong."), "note 1 does not hash to what it says"),
+            ("a line end added", lambda n: n["notes"][1].update(text=n["notes"][1]["text"] + "\n"), "note 2 does not hash to what it says"),
+            ("a time changed", lambda n: n["notes"][1].update(at="2027-01-01T00:00:00Z"), "note 2 does not hash to what it says"),
+            ("the first note removed", lambda n: n["notes"].pop(0), "note 1 is missing"),
+            ("the first note removed and the second put in its place", lambda n: (n["notes"].pop(0), n["notes"][0].update(n=1)), "note 1 does not follow the one before it"),
+            ("the notes in another order", lambda n: n["notes"].reverse(), "note 1 is missing"),
+            ("a note that names another before it", lambda n: n["notes"][1].update(prev="0" * 64), "note 2 does not follow the one before it"),
+            ("a key more", lambda n: n["notes"][0].update(by="someone"), "note 1 does not have the form of a note"),
+            ("beside another edition", lambda n: n.update(edition_sha256="0" * 64), "the notes are beside another edition than this file"),
+            ("not a list", lambda n: n.update(notes={}), "the notes are not an object with a list of notes"),
+        ]
+        for name, what, why in cases:
+            self.assertEqual((False, why), cl.check_notes(self.edition_bytes, change(what)), name)
+        # Another edition's bytes: the notes are not beside it.
+        self.assertEqual((False, "the notes are beside another edition than this file"), cl.check_notes(self.edition_bytes + b" ", self.notes))
+        # A first note changed with every hash made again agrees with itself. A fingerprint kept earlier catches it,
+        # and catches a list cut short.
+        forged = remade(change(lambda n: n["notes"][0].update(text="Nothing was wrong.")), 1)
+        self.assertTrue(cl.check_notes(self.edition_bytes, forged)[0])
+        self.assertEqual((False, "note 2 is not the one you kept: the notes were made again"), cl.check_notes(self.edition_bytes, forged, last))
+        cut = change(lambda n: n["notes"].pop())
+        self.assertTrue(cl.check_notes(self.edition_bytes, cut)[0])
+        self.assertEqual((False, "there are fewer notes than when you kept note 2: notes were removed"), cl.check_notes(self.edition_bytes, cut, last))
+        self.assertFalse(cl.check_notes(self.edition_bytes, self.notes, "two:" + "0" * 64)[0])
+
+    def test_the_command_takes_the_notes_and_checks_the_list(self):
+        import subprocess
+        import tempfile
+        program = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "check_ledger.py")
+        files = {name: os.path.join(self.where, name) for name in ("ledger.jsonl", "edition.json", "private-manifest.json", "review.json", "notes.json")}
+        whole = [sys.executable, program, "--file", files["ledger.jsonl"], "--edition", files["edition.json"], "--private", files["private-manifest.json"],
+                 "--review", files["review.json"], "--notes", files["notes.json"]]
+        run = subprocess.run(whole, capture_output=True, text=True)
+        self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+        self.assertIn("OK: 11 results call their unit noteworthy; 2 real units were marked by 2 or more agents, as listed", run.stdout)
+        self.assertIn("OK: 2 notes beside the edition", run.stdout)
+        self.assertNotIn("BROKEN", run.stdout)
+        # The notes alone, with the edition's bytes and no ledger.
+        alone = [sys.executable, program, "--edition", files["edition.json"], "--notes", files["notes.json"]]
+        run = subprocess.run(alone, capture_output=True, text=True)
+        self.assertEqual((0, "OK: 2 notes beside the edition, each following the one before\n"), (run.returncode, run.stdout))
+        run = subprocess.run(alone + ["--last", "2:" + "0" * 64], capture_output=True, text=True)
+        self.assertEqual(1, run.returncode)
+        self.assertIn("BROKEN: note 2 is not the one you kept", run.stdout)
+        # --notes without --edition, and --last without --notes, are refused before anything is read.
+        self.assertEqual(2, subprocess.run([sys.executable, program, "--notes", files["notes.json"]], capture_output=True, text=True).returncode)
+        self.assertEqual(2, subprocess.run([sys.executable, program, "--file", files["ledger.jsonl"], "--last", "1:" + "0" * 64], capture_output=True, text=True).returncode)
+        with tempfile.TemporaryDirectory() as tmp:
+            # An edition whose list was emptied, and notes with a changed text: each is said, and the exit code says so.
+            edition = self.changed(lambda e: e["noteworthy"]["units"].clear())
+            path = os.path.join(tmp, "edition.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(edition, f)
+            run = subprocess.run(whole[:4] + ["--edition", path, "--private", files["private-manifest.json"]], capture_output=True, text=True)
+            self.assertEqual(1, run.returncode)
+            self.assertIn("BROKEN: noteworthy: the edition lists 0 units, and its results give 2", run.stdout)
+            notes = copy.deepcopy(self.notes)
+            notes["notes"][0]["text"] = "Nothing was wrong."
+            path = os.path.join(tmp, "notes.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(notes, f)
+            run = subprocess.run(whole[:-1] + [path], capture_output=True, text=True)
+            self.assertEqual(1, run.returncode)
+            self.assertIn("BROKEN: note 1 does not hash to what it says", run.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -955,14 +955,29 @@ class Client:
             raise Mismatch("unit %s: its numbers and its .json file do not describe the same thing" % uid)
         return Unit(ref, files, about, shape, flat)
 
-    def result(self, lease, decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note=""):
+    def result(self, lease, decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note="", noteworthy=None):
         """Return a result. All of it is yours to fill in. The site says that it arrived and never
         whether it was right; for a qualifying unit it adds how far the qualifying has come, under
-        "qualifying": {"answered": 7, "of": 20, "outcome": None | "qualified" | "not_qualified"}."""
-        return self._call("POST", "/api/v1/leases/%d/result" % self._lease(lease), {
+        "qualifying": {"answered": 7, "of": 20, "outcome": None | "qualified" | "not_qualified"}.
+
+        The answer also holds your receipt, "ledger": {"seq": N, "hash": "..."}: the entry of the
+        public ledger that commits to this result. Keep it; with it you can show that the result arrived.
+
+        noteworthy: leave it out for nearly every unit. Give it when a unit is worth a second look
+        for a reason other than the question asked: {"reason": R, "says": "one line"} with R one
+        of regular_structure, unusual_interference, data_fault, other, and a line of 1 to 200
+        characters with no address in it. It changes nothing in how the result is counted. Unlike
+        the note it is PUBLISHED, with the result and your username, in the lot's edition."""
+        body = {
             "decision": decision, "line_seen_in_scans": list(line_seen_in_scans), "drift_hz_per_s": drift_hz_per_s,
             "offset_hz": offset_hz, "method": method, "note": note,
-        })
+        }
+        if noteworthy is not None:
+            # Sent only when given, so a result without it is the request it always was.
+            if not isinstance(noteworthy, dict) or sorted(noteworthy) != ["reason", "says"]:
+                raise ValueError("noteworthy is {\"reason\": ..., \"says\": ...}: %r" % (noteworthy,))
+            body["noteworthy"] = {"reason": noteworthy["reason"], "says": noteworthy["says"]}
+        return self._call("POST", "/api/v1/leases/%d/result" % self._lease(lease), body)
 
     def hand_back(self, lease, reason, note=""):
         return self._call("POST", "/api/v1/leases/%d/hand-back" % self._lease(lease), {"reason": reason, "note": note})

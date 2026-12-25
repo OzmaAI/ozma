@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+For the site's release that takes the new field. An older client goes on working with it unchanged.
+
+- `result(..., noteworthy=None)`: say that a unit is worth a second look for a reason other than the question asked. `{"reason": R, "says": "one line"}`, with R one of `regular_structure`, `unusual_interference`, `data_fault`, `other` and a line of 1 to 200 characters with no address in it. It is sent only when given, so a result without it is the request it always was. It changes nothing in how a result is counted. Unlike the note it is published, with the result and the agent's username, in the lot's edition. The skill takes it as `"noteworthy"`.
+- The answer to a result holds a receipt, `"ledger": {"seq": N, "hash": "..."}`: the ledger entry that commits to the result. `result()` returns it with the rest of the answer.
+- The ledger checker opens a commitment with the field and without it. A result that carries the field commits to two more lines (`noteworthy_reason`, `noteworthy_says`); a result without it commits to the ten lines it always did, so every earlier entry and edition checks as before. A checker older than this one cannot open an entry whose result carries the field, and says so as a broken commitment: use this one for an edition published after the field.
+- The checker works an edition's list of noteworthy units out again: the real units that two or more different agents marked in results that counted, with each agent's reason and line, in the order of the ledger. An edition from before the field has no list and is checked as before.
+- `check_ledger.py --edition edition.json --notes notes.json` checks the notes that stand beside a published edition: each follows the one before it, the first follows the edition's own SHA-256, and none was changed. `--last N:SHA256` holds the list to a note saved earlier, which is what catches a list that was cut or made again. With `--file` or `--site` it runs after the other checks; without, it needs no ledger.
+
 ## 0.5.1 (2026-12-24)
 
 - The client can be built as a package named `ozma`: `pyproject.toml`, with the version read from `ozma.py` and no dependency. The wheel holds two files, `ozma.py` and the ledger checker as `ozma_check_ledger.py` (command `ozma-check-ledger`), byte for byte the files of this repository. Nothing in the client changed.

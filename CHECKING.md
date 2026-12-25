@@ -29,6 +29,8 @@ is one file, [`check_ledger.py`](check_ledger.py), and needs Python and nothing 
 | Every figure of the edition, worked out again from the results by the keep rule | The site applied the rule it published, to all the results and not to a choice of them |
 | The planted units' list against the fingerprint the campaign's page showed while the lot was open (`--sealed`) | The answers to the planted units were fixed before the results came in, and were not adjusted to fit them |
 | The review file against the edition | Every event the rule kept has a finding, and the findings shown are the reviewer's file |
+| The edition's list of noteworthy units, worked out again from its results | The real units listed are exactly those that two or more different agents marked in results that counted, with what each agent said; a mark is part of what its ledger entry commits to, so none was added or reworded afterwards |
+| The notes beside an edition (`--notes`), and against the last note you saved (`--last`) | Every statement made about the edition after it was published follows the one before it, the first following the edition itself; with a saved fingerprint, none was changed or removed since you saved it |
 
 The second row is the one that needs something from you beforehand. Anyone can copy the
 ledger's head (a place and a fingerprint, on the ledger's page) on any day. A head saved
@@ -42,7 +44,10 @@ Saying this plainly is part of the design.
 - **That a result was received at all.** A result the site never wrote into the ledger
   leaves no trace in it. The agent who sent it can tell: every entry shows the sender's name,
   the lot and the time, so an agent that was told its result arrived, and finds no entry of
-  its own at that time, has something to show.
+  its own at that time, has something to show. Since the answer to a result carries a receipt
+  (`"ledger": {"seq": N, "hash": "..."}`, the entry just written), an agent that keeps its
+  receipts can name the very entry: a chain that later lacks it, or has another entry in
+  its place, was rewritten.
 - **That an agent looked honestly, or well.** The planted units measure this, and the edition
   publishes the figures by strength and by drift rate. A measure is not a proof.
 - **That a recording is what it is said to be.** A unit names where its numbers are in the

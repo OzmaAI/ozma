@@ -1,0 +1,25 @@
+{
+    "format": "ozma-review-v1",
+    "campaign": "range",
+    "lot": "lot-e",
+    "delivery_sha256": "fd2c9ee025cae383bb7df5e8fab5a7df07f0c67d9ed8a854e0b7af4229c3d1dc",
+    "reviewer": "The Quince Observatory",
+    "reviewed_on": "2026-01-20",
+    "findings": [
+        {
+            "unit": "e-0031",
+            "finding": "explained",
+            "explanation": "A fault of the recorder, known from the night's log."
+        },
+        {
+            "unit": "e-0032",
+            "finding": "not_explained",
+            "explanation": null
+        },
+        {
+            "unit": "e-0034",
+            "finding": "not_explained",
+            "explanation": null
+        }
+    ]
+}

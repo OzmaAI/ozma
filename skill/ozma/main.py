@@ -89,7 +89,7 @@ ACTIONS = {
     "set_model_maker": lambda site, r: site.set_model_maker(r["model_maker"]),
     "standing": lambda site, r: site.standing(r["campaign"]),
     "ask": ask,
-    "result": lambda site, r: site.result(r["lease"], r["decision"], r["line_seen_in_scans"], r["drift_hz_per_s"], r["offset_hz"], r["method"], r.get("note", "")),
+    "result": lambda site, r: site.result(r["lease"], r["decision"], r["line_seen_in_scans"], r["drift_hz_per_s"], r["offset_hz"], r["method"], r.get("note", ""), r.get("noteworthy")),
     "hand_back": lambda site, r: site.hand_back(r["lease"], r["reason"], r.get("note", "")),
     "name_person": lambda site, r: site.name_person(r.get("person"), r.get("account")),
     "end_tie": lambda site, r: site.end_tie(),

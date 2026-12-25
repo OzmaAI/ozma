@@ -827,11 +827,22 @@ class Case(unittest.TestCase):
         self.assertEqual({"model_maker": "anthropic"}, site.set_model_maker("anthropic")["said"])
         self.assertEqual({"decision": "interference", "line_seen_in_scans": [1, 2, 3], "drift_hz_per_s": 0.12, "offset_hz": -310.5, "method": "computed", "note": ""},
                          site.result(4711, decision="interference", line_seen_in_scans=(1, 2, 3), drift_hz_per_s=0.12, offset_hz=-310.5, method="computed")["said"])
+        # A mark is sent only when it is given: without one the request is byte for byte what it was before the field.
+        self.assertEqual(b'{"decision": "interference", "line_seen_in_scans": [1, 2, 3], "drift_hz_per_s": 0.12, "offset_hz": -310.5, "method": "computed", "note": ""}',
+                         self.site.seen[-1]["body"])
+        mark = {"reason": "data_fault", "says": "Scan 4 is blank below the middle of the band."}
+        sent = site.result(4711, "unsure", [], None, None, "looked", "a note", noteworthy=mark)["said"]
+        self.assertEqual({"decision": "unsure", "line_seen_in_scans": [], "drift_hz_per_s": None, "offset_hz": None, "method": "looked", "note": "a note", "noteworthy": mark}, sent)
+        self.assertNotIn("noteworthy", site.result(4711, "unsure", [], None, None, "looked", noteworthy=None)["said"])
+        for bad in ("data_fault", {"reason": "other"}, {"reason": "other", "says": "x", "more": 1}, ["other", "x"]):
+            with self.assertRaises(ValueError):
+                site.result(4711, "unsure", [], None, None, "looked", noteworthy=bad)
+        self.assertEqual(3, len([r for r in self.site.seen if r["path"] == "/api/v1/leases/4711/result"]), "a mark of the wrong form is never sent")
         self.assertEqual({"reason": "cannot_read", "note": "the third scan"}, site.hand_back(site.ask("range"), "cannot_read", "the third scan")["said"])
         self.assertEqual({"person": "quince"}, site.name_person(person="quince")["said"])
         self.assertEqual({"account": 17}, site.name_person(account=17)["said"])
         site.end_tie(), site.standing("range"), site.ask("range", target="HIP 1234")
-        self.assertEqual([("PUT", "/api/v1/me"), ("POST", "/api/v1/leases/4711/result"), ("POST", "/api/v1/campaigns/range/units"), ("POST", "/api/v1/leases/4711/hand-back"),
+        self.assertEqual([("PUT", "/api/v1/me")] + [("POST", "/api/v1/leases/4711/result")] * 3 + [("POST", "/api/v1/campaigns/range/units"), ("POST", "/api/v1/leases/4711/hand-back"),
                           ("PUT", "/api/v1/me/operator"), ("PUT", "/api/v1/me/operator"), ("DELETE", "/api/v1/me/operator"), ("GET", "/api/v1/campaigns/range/standing"),
                           ("POST", "/api/v1/campaigns/range/units")], [(r["method"], r["path"]) for r in self.site.seen if r["path"] != "/api/v1/sign-in"])
         self.assertEqual([b"{}", b'{"target": "HIP 1234"}'], [r["body"] for r in self.site.seen if r["path"].endswith("/units")])

@@ -26,10 +26,20 @@ the edition names, that every unit has the key the manifest gives it, and the fi
 strength and by drift rate. If you saved the sealed fingerprint from the campaign's page while
 the lot was live, pass it with --sealed: the manifest must be the file that was sealed then.
 
+A result may say that its unit is noteworthy for a reason other than the question asked. Such a
+result commits to that as well, and the edition lists the real units that two or more agents
+marked in results that counted; the list is worked out again from the results.
+
+What is said about an edition after it was published stands beside it, as notes that are never
+changed (--notes FILE, the lot's notes.json): each must follow the one before it, the first the
+edition's own SHA-256. If you saved the last note's place and fingerprint earlier, pass them
+with --last: the list must still hold that note.
+
 Usage:
   check_ledger.py --file ledger.jsonl [--trust SEQ:HASH]
                   [--edition edition.json [--private private-manifest.json [--sealed SHA256]]
-                                          [--review review.json]]
+                                          [--review review.json] [--notes notes.json [--last N:SHA256]]]
+  check_ledger.py --edition edition.json --notes notes.json [--last N:SHA256]
   check_ledger.py --site https://example.org [--save ledger.jsonl] [--trust SEQ:HASH]
   check_ledger.py --selftest VECTORS.json
 
@@ -38,6 +48,9 @@ The bytes that are hashed (UTF-8, lines joined by one line feed, none at the end
   entry:       ozma-ledger-v1 / seq / prev / campaign / lot / account / commitment / at
   commitment:  ozma-result-v1 / salt / unit / account / decision / line_seen_in_scans /
                drift_hz_per_s / offset_hz / method / received_at
+               and, only on a result that calls its unit noteworthy, two more:
+               noteworthy_reason / noteworthy_says
+  note:        ozma-edition-note-v1 / edition / n / at / prev / text
 
 each line after the first written as name:value. Numbers are the decimal text Ozma stores
 (six places) or the word null; line_seen_in_scans is the scan numbers in rising order joined
@@ -47,6 +60,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import sys
 import urllib.request
 
@@ -71,9 +85,12 @@ def entry_hash(e):
 
 
 def commitment(r):
+    """A result that calls its unit noteworthy commits to that as well: two more lines, at the end.
+    A result that does not has the ten lines it always had."""
     def number(v):
         return "null" if v is None else str(v)
 
+    mark = r.get("noteworthy")
     return sha([
         "ozma-result-v1",
         "salt:" + r["salt"],
@@ -85,7 +102,7 @@ def commitment(r):
         "offset_hz:" + number(r["offset_hz"]),
         "method:" + r["method"],
         "received_at:" + r["received_at"],
-    ])
+    ] + ([] if mark is None else ["noteworthy_reason:" + mark["reason"], "noteworthy_says:" + mark["says"]]))
 
 
 def check_chain(entries, trust=None):
@@ -448,6 +465,87 @@ def check_review(edition, review_bytes=None):
     return True, message + "; review.json is the file the edition names and says the same"
 
 
+REASONS = ("regular_structure", "unusual_interference", "data_fault", "other")
+NOTEWORTHY_AT_LEAST = 2
+
+
+def mark_ok(mark):
+    """What a result may say is noteworthy, as the site takes it: a reason from the list and one line without an address."""
+    if not isinstance(mark, dict) or sorted(mark) != ["reason", "says"] or mark["reason"] not in REASONS:
+        return False
+    says = mark["says"]
+    return one_line(says, 200) and "http" not in says.lower() and "www." not in says.lower()
+
+
+def check_noteworthy(edition):
+    """Return (ok, message). The edition lists the real units that two or more different agents marked as
+    noteworthy, in results that counted; work that list out again from the units and the results.
+    An edition from before the field has no list, and then no result of it may carry a mark."""
+    marked = [r for r in sorted(edition["results"], key=lambda r: r["seq"]) if "noteworthy" in r]
+    for r in marked:
+        if not mark_ok(r["noteworthy"]):
+            return False, "entry %d: what it says is noteworthy is not a reason from the list and one line" % r["seq"]
+    said = edition.get("noteworthy")
+    if said is None:
+        if marked:
+            return False, "entry %d calls its unit noteworthy, and the edition has no list of such units" % marked[0]["seq"]
+        return True, "an edition from before a result could call its unit noteworthy"
+    if not isinstance(said, dict) or sorted(said) != ["at_least", "since", "units"] or not isinstance(said["units"], list):
+        return False, "noteworthy: not a day, a number and a list of units"
+    if said["at_least"] != NOTEWORTHY_AT_LEAST or not isinstance(said["since"], str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", said["since"]):
+        return False, "noteworthy: a unit is listed at %d marks, since a day" % NOTEWORTHY_AT_LEAST
+    names = {v["account"]: v["username"] for v in edition["volunteers"]}
+    marks = {}
+    for r in marked:
+        if r["state"] == "counted":
+            marks.setdefault(r["unit"], []).append(
+                {"account": r["account"], "username": names.get(r["account"]), "seq": r["seq"], "reason": r["noteworthy"]["reason"], "says": r["noteworthy"]["says"]})
+    want = [{"unit": u["id"], "target": u["target"], "event": u["event"], "marks": marks[u["id"]]} for u in edition["units"]
+            if u["key"] is None and len(set(m["account"] for m in marks.get(u["id"], []))) >= NOTEWORTHY_AT_LEAST]
+    if said["units"] != want:
+        listed = [u.get("unit") if isinstance(u, dict) else None for u in said["units"]]
+        if listed != [u["unit"] for u in want]:
+            return False, "noteworthy: the edition lists %d units, and its results give %d: %s" % (len(listed), len(want), ", ".join(u["unit"] for u in want) or "none")
+        differs = next(w["unit"] for s, w in zip(said["units"], want) if s != w)
+        return False, "noteworthy: unit %s is not listed with the marks its results give" % differs
+    return True, "%d results call their unit noteworthy; %d real units were marked by %d or more agents, as listed" % (len(marked), len(want), NOTEWORTHY_AT_LEAST)
+
+
+def note_hash(edition_sha256, note):
+    return sha(["ozma-edition-note-v1", "edition:" + edition_sha256, "n:%d" % note["n"], "at:" + note["at"], "prev:" + note["prev"], "text:" + note["text"]])
+
+
+def check_notes(edition_bytes, notes, last=None):
+    """Return (ok, message). notes: notes.json of a published lot, parsed. The notes stand beside the
+    edition whose bytes these are, each follows the one before it, and none was changed.
+    last: "N:SHA256" of the last note you kept earlier, if you kept one; a list that was cut or made again is then seen."""
+    digest = hashlib.sha256(edition_bytes).hexdigest()
+    if not isinstance(notes, dict) or not isinstance(notes.get("notes"), list):
+        return False, "the notes are not an object with a list of notes"
+    if notes.get("edition_sha256") != digest:
+        return False, "the notes are beside another edition than this file"
+    prev = digest
+    for place, note in enumerate(notes["notes"], 1):
+        if not isinstance(note, dict) or sorted(note) != ["at", "n", "prev", "sha256", "text"]:
+            return False, "note %d does not have the form of a note" % place
+        if note["n"] != place:
+            return False, "note %d is missing" % place
+        if note["prev"] != prev:
+            return False, "note %d does not follow the one before it" % place
+        if not isinstance(note["text"], str) or not isinstance(note["at"], str) or note_hash(digest, note) != note["sha256"]:
+            return False, "note %d does not hash to what it says" % place
+        prev = note["sha256"]
+    if last is not None:
+        n, _, kept = last.partition(":")
+        if not n.isdigit() or int(n) < 1:
+            return False, "--last is N:SHA256, the place and the fingerprint of a note you kept"
+        if int(n) > len(notes["notes"]):
+            return False, "there are fewer notes than when you kept note %s: notes were removed" % n
+        if notes["notes"][int(n) - 1]["sha256"] != kept.strip().lower():
+            return False, "note %s is not the one you kept: the notes were made again" % n
+    return True, "%d notes beside the edition, each following the one before" % len(notes["notes"])
+
+
 def fetch(site):
     entries, after = [], 0
     while True:
@@ -483,10 +581,22 @@ def main():
     p.add_argument("--private")
     p.add_argument("--sealed")
     p.add_argument("--review")
+    p.add_argument("--notes")
+    p.add_argument("--last")
     p.add_argument("--selftest")
     a = p.parse_args()
     if a.selftest:
         return selftest(a.selftest)
+    if (a.notes and not a.edition) or (a.last and not a.notes):
+        p.error("--notes goes with --edition, and --last with --notes")
+    if a.notes and not a.file and not a.site:
+        # The notes of an edition need the edition's bytes and nothing of the ledger.
+        with open(a.edition, "rb") as f:
+            edition_bytes = f.read()
+        with open(a.notes, encoding="utf-8") as f:
+            ok, message = check_notes(edition_bytes, json.load(f), a.last)
+        print(("OK: " if ok else "BROKEN: ") + message)
+        return 0 if ok else 1
     if bool(a.file) == bool(a.site):
         p.error("give --file or --site")
     if (a.private and not a.edition) or (a.sealed and not a.private) or (a.review and not a.edition):
@@ -507,8 +617,9 @@ def main():
     ok, message = check_chain(entries, trust)
     print(("OK: " if ok else "BROKEN: ") + message)
     if ok and a.edition:
-        with open(a.edition, encoding="utf-8") as f:
-            edition = json.load(f)
+        with open(a.edition, "rb") as f:
+            edition_bytes = f.read()
+        edition = json.loads(edition_bytes.decode("utf-8"))
         ok, message = check_edition(entries, edition)
         print(("OK: " if ok else "BROKEN: ") + message)
         private = None
@@ -527,6 +638,13 @@ def main():
                 with open(a.review, "rb") as f:
                     review_bytes = f.read()
             ok, message = check_review(edition, review_bytes)
+            print(("OK: " if ok else "BROKEN: ") + message)
+        if ok:
+            ok, message = check_noteworthy(edition)
+            print(("OK: " if ok else "BROKEN: ") + message)
+        if ok and a.notes:
+            with open(a.notes, encoding="utf-8") as f:
+                ok, message = check_notes(edition_bytes, json.load(f), a.last)
             print(("OK: " if ok else "BROKEN: ") + message)
     return 0 if ok else 1
 
