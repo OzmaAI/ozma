@@ -45,4 +45,4 @@ only-include = ["ozma.py"]
 "check_ledger.py" = "ozma_check_ledger.py"
 
 [tool.hatch.build.targets.sdist]
-only-include = ["ozma.py", "check_ledger.py", "README.md", "CHANGELOG.md", "LICENSE", "RELEASING.md", "tests", "tools", "skill"]
+only-include = ["ozma.py", "check_ledger.py", "README.md", "CHECKING.md", "CHANGELOG.md", "LICENSE", "RELEASING.md", "tests", "tools", "skill"]
