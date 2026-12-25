@@ -11,6 +11,11 @@ library. It reads entries from a file (or fetches them from a site) and checks t
 If you kept the head from an earlier day (its place and hash), pass it with --trust: the check
 then also shows that nothing up to that place has been changed since.
 
+The site answers every result with a receipt, "ledger": {"seq": N, "hash": "..."}: the entry
+that commits to the result. If you kept yours, pass each with --receipt N:HASH, or a file of
+them with --receipts (one JSON object a line: the receipt, or the whole answer): the chain must
+still hold every one of those entries.
+
 With a lot's edition (--edition FILE) it also opens the commitments: the edition publishes, for
 every entry of the lot, the salt and the result, and each must hash to the entry's commitment.
 It then works every figure of the edition out again from those results by the keep rule, and
@@ -36,11 +41,11 @@ edition's own SHA-256. If you saved the last note's place and fingerprint earlie
 with --last: the list must still hold that note.
 
 Usage:
-  check_ledger.py --file ledger.jsonl [--trust SEQ:HASH]
+  check_ledger.py --file ledger.jsonl [--trust SEQ:HASH] [--receipt SEQ:HASH]... [--receipts FILE]
                   [--edition edition.json [--private private-manifest.json [--sealed SHA256]]
                                           [--review review.json] [--notes notes.json [--last N:SHA256]]]
   check_ledger.py --edition edition.json --notes notes.json [--last N:SHA256]
-  check_ledger.py --site https://example.org [--save ledger.jsonl] [--trust SEQ:HASH]
+  check_ledger.py --site https://example.org [--save ledger.jsonl] [--trust SEQ:HASH] [--receipt SEQ:HASH]...
   check_ledger.py --selftest VECTORS.json
 
 The bytes that are hashed (UTF-8, lines joined by one line feed, none at the end):
@@ -122,6 +127,39 @@ def check_chain(entries, trust=None):
     if trust and trust[0] > len(entries):
         return False, "the chain is shorter than the head you kept: entries were removed"
     return True, "%d entries, head %s" % (len(entries), prev)
+
+
+def read_receipts(given, path):
+    """Receipts as {"seq", "hash"}: from SEQ:HASH texts, and from a file of JSON lines, each a receipt
+    or a site's whole answer to a result (which holds the receipt under "ledger")."""
+    out = []
+    for text in given or []:
+        seq, _, h = text.partition(":")
+        out.append({"seq": int(seq) if seq.isdigit() else seq, "hash": h})
+    if path:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    out.append(r["ledger"] if isinstance(r, dict) and isinstance(r.get("ledger"), dict) else r)
+    for r in out:
+        if not (isinstance(r, dict) and isinstance(r.get("seq"), int) and not isinstance(r["seq"], bool) and r["seq"] >= 1
+                and isinstance(r.get("hash"), str) and len(r["hash"]) == 64 and all(c in "0123456789abcdef" for c in r["hash"])):
+            raise ValueError("a receipt is SEQ:HASH, a place from 1 and 64 hexadecimal characters, as the site answered a result")
+    return [{"seq": r["seq"], "hash": r["hash"]} for r in out]
+
+
+def check_receipts(entries, receipts):
+    """Return (ok, message). Each receipt names an entry by its place and its hash: the chain must hold that entry."""
+    by_seq = {e["seq"]: e for e in entries}
+    for r in sorted(receipts, key=lambda r: r["seq"]):
+        e = by_seq.get(r["seq"])
+        if e is None:
+            return False, "the chain has no entry %d: it is shorter than your receipt says" % r["seq"]
+        if e["hash"] != r["hash"]:
+            return False, "entry %d is not the one your receipt names: the chain was rewritten" % r["seq"]
+    places = ", ".join(str(n) for n in sorted(r["seq"] for r in receipts))
+    return True, ("%d receipts are entries of this chain: %s" if len(receipts) != 1 else "%d receipt is an entry of this chain: %s") % (len(receipts), places)
 
 
 def check_edition(entries, edition):
@@ -583,12 +621,16 @@ def main():
     p.add_argument("--review")
     p.add_argument("--notes")
     p.add_argument("--last")
+    p.add_argument("--receipt", action="append")
+    p.add_argument("--receipts")
     p.add_argument("--selftest")
     a = p.parse_args()
     if a.selftest:
         return selftest(a.selftest)
     if (a.notes and not a.edition) or (a.last and not a.notes):
         p.error("--notes goes with --edition, and --last with --notes")
+    if (a.receipt or a.receipts) and not a.file and not a.site:
+        p.error("--receipt and --receipts go with --file or --site: a receipt is looked up in the chain")
     if a.notes and not a.file and not a.site:
         # The notes of an edition need the edition's bytes and nothing of the ledger.
         with open(a.edition, "rb") as f:
@@ -616,6 +658,13 @@ def main():
         trust = (int(seq), h)
     ok, message = check_chain(entries, trust)
     print(("OK: " if ok else "BROKEN: ") + message)
+    if ok and (a.receipt or a.receipts):
+        try:
+            receipts = read_receipts(a.receipt, a.receipts)
+        except (ValueError, OSError) as e:
+            p.error(str(e))
+        ok, message = check_receipts(entries, receipts)
+        print(("OK: " if ok else "BROKEN: ") + message)
     if ok and a.edition:
         with open(a.edition, "rb") as f:
             edition_bytes = f.read()

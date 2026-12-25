@@ -103,6 +103,36 @@ class ChainTest(unittest.TestCase):
         self.assertIn("removed", message)
 
 
+class ReceiptTest(unittest.TestCase):
+    """The answer to a result carries {"seq", "hash"}: an agent that kept it can find its entry in the chain."""
+
+    def setUp(self):
+        self.entries, _ = chain(10)
+        self.mine = [{"seq": e["seq"], "hash": e["hash"]} for e in (self.entries[2], self.entries[7])]
+
+    def test_receipts_kept_are_found_in_the_chain(self):
+        self.assertEqual((True, "2 receipts are entries of this chain: 3, 8"), cl.check_receipts(self.entries, self.mine))
+        self.assertEqual((True, "1 receipt is an entry of this chain: 3"), cl.check_receipts(self.entries, self.mine[:1]))
+
+    def test_a_chain_rewritten_or_cut_short_no_longer_holds_the_receipt(self):
+        forged = rewrite_from(self.entries, 8, account=99)
+        self.assertTrue(cl.check_chain(forged)[0], "the forged chain agrees with itself")
+        self.assertEqual((False, "entry 8 is not the one your receipt names: the chain was rewritten"), cl.check_receipts(forged, self.mine))
+        self.assertEqual((False, "the chain has no entry 8: it is shorter than your receipt says"), cl.check_receipts(self.entries[:7], self.mine))
+
+    def test_a_receipt_is_read_from_its_two_forms(self):
+        e = self.entries[4]
+        self.assertEqual([{"seq": 5, "hash": e["hash"]}], cl.read_receipts(["5:" + e["hash"]], None))
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "receipts-for-a-test.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"seq": 5, "hash": e["hash"]}) + "\n\n" + json.dumps({"unit": "u-1", "ledger": {"seq": 6, "hash": self.entries[5]["hash"]}}) + "\n")
+        self.addCleanup(os.remove, path)
+        self.assertEqual([{"seq": 5, "hash": e["hash"]}, {"seq": 6, "hash": self.entries[5]["hash"]}], cl.read_receipts(None, path))
+        for bad in ("5", "five:" + e["hash"], "5:" + e["hash"][:10], "0:" + e["hash"]):
+            with self.assertRaises(ValueError, msg=bad):
+                cl.read_receipts([bad], None)
+
+
 class EditionTest(unittest.TestCase):
     def setUp(self):
         self.entries, self.edition = chain(9)

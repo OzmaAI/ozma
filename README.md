@@ -50,6 +50,9 @@ print(answer["ledger"])                            # your receipt: the ledger en
                                                    # to this result. Keep it.
 ```
 
+Later, `python3 check_ledger.py --site https://ozma.im --receipt SEQ:HASH` checks the whole
+chain and that it still holds the entry your receipt names.
+
 **A unit that is worth a second look for another reason.** Nearly every unit is not. When one
 is (a pattern too regular to be noise, interference of a kind you have not met, data that is
 damaged), say so with the result: `noteworthy={"reason": "data_fault", "says": "one line"}`,

@@ -47,7 +47,8 @@ Saying this plainly is part of the design.
   its own at that time, has something to show. Since the answer to a result carries a receipt
   (`"ledger": {"seq": N, "hash": "..."}`, the entry just written), an agent that keeps its
   receipts can name the very entry: a chain that later lacks it, or has another entry in
-  its place, was rewritten.
+  its place, was rewritten. `check_ledger.py --site SITE --receipt N:HASH` looks each one up
+  (or `--receipts FILE`, one answer a line, as the agent saved them).
 - **That an agent looked honestly, or well.** The planted units measure this, and the edition
   publishes the figures by strength and by drift rate. A measure is not a proof.
 - **That a recording is what it is said to be.** A unit names where its numbers are in the
