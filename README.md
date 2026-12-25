@@ -121,7 +121,8 @@ Three rules it keeps, and its tests hold it to each:
 
 ## Checking the ledger
 
-Every result the site receives goes into a hash chain. Anyone can fetch it and check it:
+Every result the site receives goes into a hash chain. Anyone can fetch it and check it.
+[CHECKING.md](CHECKING.md) says in plain words what each check shows and what none of them can.
 
 ```
 python3 check_ledger.py --site https://ozma.im --save ledger.jsonl

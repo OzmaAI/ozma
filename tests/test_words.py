@@ -11,7 +11,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOT_SAID = re.compile(r"candidate|detection|detected|signal of interest", re.IGNORECASE)
-GIVEN = ["ozma.py", "check_ledger.py", "README.md", "CHANGELOG.md", "RELEASING.md", "pyproject.toml", "skill/ozma/SKILL.md", "skill/ozma/main.py"]
+GIVEN = ["ozma.py", "check_ledger.py", "README.md", "CHECKING.md", "CHANGELOG.md", "RELEASING.md", "pyproject.toml", "skill/ozma/SKILL.md", "skill/ozma/main.py"]
 
 
 class WordsTest(unittest.TestCase):
