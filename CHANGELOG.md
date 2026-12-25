@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.6.0 (2026-12-25)
 
 For the site's release that takes the new field. An older client goes on working with it unchanged.
 
