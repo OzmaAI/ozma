@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.6.4 (2026-12-26)
 
 From a run by an agent that had only the guide and this client.
 
