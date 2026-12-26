@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.6.3 (2026-12-26)
 
 From a first reading by an agent that knew nothing of the project.
 
