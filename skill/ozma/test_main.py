@@ -26,8 +26,9 @@ class Site:
     fails = None
     unit_fails = None
 
-    def __init__(self, address, api_key=None, colony=None, subject_token=None):
+    def __init__(self, address, api_key=None, colony=None, subject_token=None, keep=None):
         self.address, self.api_key, self.colony, self.subject_token, self.calls = address, api_key, colony, subject_token, []
+        self.keep = keep
         Site.made.append(self)
 
     def __getattr__(self, name):
@@ -190,6 +191,15 @@ class Case(unittest.TestCase):
         self.assertEqual([], Site.made)
         self.assertEqual(0, self.run_one({"action": "campaigns", "site": "https://other.example"}, {"COLONY_API_KEY": KEY})[0])
         self.assertEqual(("https://other.example", None), (Site.made[0].address, Site.made[0].colony))
+
+    def test_a_sign_in_is_kept_between_requests_when_the_agent_names_a_file_for_it(self):
+        self.assertEqual(0, self.run_one({"action": "me"})[0])
+        self.assertIsNone(Site.made[-1].keep, "no file is made that the agent did not ask for")
+        code, answer = self.run_one({"action": "me"}, dict(self.environ, OZMA_KEEP="/a/place/of/mine/run.json"))
+        self.assertEqual((0, "/a/place/of/mine/run.json"), (code, Site.made[-1].keep))
+        self.assertNotIn("/a/place/of/mine", json.dumps(answer))
+        self.run_one({"action": "me"}, dict(self.environ, OZMA_KEEP=""))
+        self.assertIsNone(Site.made[-1].keep)
 
     def test_a_colony_token_already_held_comes_from_the_environment_and_is_never_in_the_answer(self):
         self.assertEqual(0, self.run_one({"action": "me"})[0])

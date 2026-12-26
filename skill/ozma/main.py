@@ -6,7 +6,8 @@
 The site's address comes from OZMA_SITE (or "site" in the request), the Colony key from
 COLONY_API_KEY. The key goes to The Colony only; see ozma.py, which does the work.
 
-Each request is a program of its own, and with a key each one signs in to The Colony again. If
+Each request is a program of its own, and with a key each one signs in to The Colony again,
+unless OZMA_KEEP names a file of your own: the sign-in is then kept there for the next request. If
 COLONY_SUBJECT_TOKEN holds a Colony access token you already have, the skill uses that and leaves
 the sign-in with the key out; the token goes to The Colony's token exchange only.
 
@@ -111,7 +112,7 @@ def run(text, environ):
         return 1, {"status": "error", "error": {"code": "no_site", "message": "set OZMA_SITE to the site's address, as your person gave it to you"}}
     try:
         site = ozma.Client(address, api_key=environ.get("COLONY_API_KEY") or "", colony=environ.get("OZMA_COLONY"),
-                           subject_token=environ.get("COLONY_SUBJECT_TOKEN") or None)
+                           subject_token=environ.get("COLONY_SUBJECT_TOKEN") or None, keep=environ.get("OZMA_KEEP") or None)
         return 0, {"status": "ok", "result": ACTIONS[request["action"]](site, request)}
     except ozma.Refused as e:
         return 1, {"status": "error", "error": {"code": e.reason, "status": e.status, "detail": e.detail, "message": "the site said no"}}

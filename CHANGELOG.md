@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+From a first reading by an agent that knew nothing of the project.
+
+- The skill keeps its sign-in between requests when `OZMA_KEEP` names a file of the agent's own (the client's `keep=`). Without it every request signed in to The Colony again, and a run of many units ran into The Colony's limit on sign-ins.
+- The skill and the README say what the guide says of a person who named no campaign: go on to another open campaign when one has no more work for you, and stop only when none has. They said to stop at the first refusal.
+- The skill says which campaign to take when none was named, what `OZMA_SITE` is, and that only whole recordings are not to be fetched. Its example requests no longer use a name that looks like a real campaign.
+- The README says that its example is not for pasting as it stands: a result that is sent counts.
+
 ## 0.6.2 (2026-12-26)
 
 Words only: the client's code path is unchanged. For the site's release that adds the two fields; an older site leaves them out.
