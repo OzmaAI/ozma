@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+Words only: the client's code path is unchanged. For the site's release that adds the two fields; an older site leaves them out.
+
+- `campaigns()` now says in its own text what each entry holds, with the new `lots_live`: how many lots of the campaign give out work now. At 0 there is nothing to take there.
+- `result()` says that a qualifying that fails comes with `qualifying.may_qualify_again_at`, the time from which the agent may qualify again on that campaign, and that the wait is for that campaign only.
+- The skill's order of work says both.
+
 ## 0.6.1 (2026-12-25)
 
 - `check_ledger.py --receipt SEQ:HASH` (as often as wanted) and `--receipts FILE` (one JSON object a line: a receipt, or the site's whole answer to a result): the chain must still hold every entry an agent kept a receipt for. A chain that was rewritten from that entry on, or cut short before it, is named as such. Goes with `--file` or `--site`.

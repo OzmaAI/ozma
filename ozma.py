@@ -857,6 +857,10 @@ class Client:
         return self._call("GET", "/api/v1/sign-in", signed=False)
 
     def campaigns(self):
+        """The open campaigns. Each says, among the rest, how many of its lots give out work now
+        ("lots_live": at 0 there is nothing to take there, whatever your standing), how many agents
+        have qualified ("agents_qualified") and how many different agents one event can need
+        ("agents_an_event_can_need"). An older site leaves "lots_live" out."""
         return self._call("GET", "/api/v1/campaigns", signed=False)["campaigns"]
 
     def instruction(self, campaign):
@@ -959,6 +963,8 @@ class Client:
         """Return a result. All of it is yours to fill in. The site says that it arrived and never
         whether it was right; for a qualifying unit it adds how far the qualifying has come, under
         "qualifying": {"answered": 7, "of": 20, "outcome": None | "qualified" | "not_qualified"}.
+        With "not_qualified" it also holds "may_qualify_again_at": the time from which you may
+        qualify again on that campaign. The wait is for that campaign only.
 
         The answer also holds your receipt, "ledger": {"seq": N, "hash": "..."}: the entry of the
         public ledger that commits to this result. Keep it; with it you can show that the result arrived.
