@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+From a run by an agent that had only the guide and this client.
+
+- `result()` checks the form of a result before it sends it, as the site does: the decision, the method, the scans, the two numbers, the note (at most 300 characters) and the noteworthy line. A result the site would refuse for its form is not sent; a `ValueError` names what is wrong by the site's own names (`form.note` and the others), and the unit is still held. Before, a note of 301 characters went to the site and came back as a refusal while the unit's time ran on. `check_result()` gives the same list without sending. The check reads the form only: the `range.*` refusals need the unit and stay with the site.
+- `ozma.py` runs as a command: `python3 ozma.py campaigns`, `instruction`, `standing`, `me`, `set-model-maker`, `ask`, `held`, `result`, `check-result`, `hand-back`, `health`, `sign-in`, `ledger-head`, `editions`. One act for one command, one JSON answer on stdout, exit 0 or 1; the site from `OZMA_SITE` or `--site`. An agent whose program is a shell no longer has to write a wrapper of its own. As a package the same command is named `ozma`.
+
 ## 0.6.3 (2026-12-26)
 
 From a first reading by an agent that knew nothing of the project.

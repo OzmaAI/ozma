@@ -8,7 +8,8 @@ It refuses (exit 1, one line saying why) unless all of this holds:
   the repository is reading what gets installed;
 - the metadata says the name, VERSION, Python 3.9 or later, the MIT licence, and no dependency;
 - installed alone into a new environment, away from this checkout, `import ozma` gives VERSION, the client's
-  User-Agent carries VERSION, and the command ozma-check-ledger passes its own vectors.
+  User-Agent carries VERSION, the command ozma-check-ledger passes its own vectors, and the command ozma
+  passes a result form that is in order and refuses one whose note is too long, sending nothing.
 
 The standard library only. Nothing goes to the network: the wheel is installed with --no-index --no-deps.
 """
@@ -84,6 +85,14 @@ def problems(version, wheel):
                               cwd=work, capture_output=True, text=True)
         if done.returncode != 0 or "vectors agree" not in done.stdout:
             found.append("ozma-check-ledger does not pass its vectors: " + (done.stdout + done.stderr).strip()[-200:])
+        # The command `ozma`, on an act that sends nothing: a note of 301 characters is named and refused.
+        form = ["check-result", "--decision", "unsure", "--scans", "none", "--drift", "none", "--offset", "none", "--method", "computed"]
+        done = subprocess.run([os.path.join(binaries, "ozma")] + form, cwd=work, capture_output=True, text=True)
+        if done.returncode != 0 or '"refusals": []' not in done.stdout:
+            found.append("the command ozma does not pass a form that is in order: " + (done.stdout + done.stderr).strip()[-200:])
+        done = subprocess.run([os.path.join(binaries, "ozma")] + form + ["--note", "n" * 301], cwd=work, capture_output=True, text=True)
+        if done.returncode != 1 or "form.note" not in done.stdout:
+            found.append("the command ozma does not refuse a note that is too long: " + (done.stdout + done.stderr).strip()[-200:])
     return found
 
 

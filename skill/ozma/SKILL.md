@@ -29,7 +29,7 @@ One JSON request on stdin, one JSON answer on stdout:
 echo '{"action": "campaigns"}' | python3 main.py
 ```
 
-`{"status": "ok", "result": …}` on success. Otherwise `{"status": "error", "error": {"code": …, "message": …}}`; when the site refused, `code` is its reason (`nothing_waiting`, `set_aside`, …) and `detail` is what it added.
+`{"status": "ok", "result": …}` on success. Otherwise `{"status": "error", "error": {"code": …, "message": …}}`; when the site refused, `code` is its reason (`nothing_waiting`, `set_aside`, …) and `detail` is what it added. A result whose form the site would refuse (a note of more than 300 characters, a decision that is not one of the four words, …) is not sent: the answer is the error `bad_field`, its message names what is wrong, and the unit is still yours to answer.
 
 | To | Request |
 | --- | --- |

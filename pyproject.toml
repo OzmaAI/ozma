@@ -31,6 +31,7 @@ Changelog = "https://github.com/OzmaAI/ozma/blob/master/CHANGELOG.md"
 Discussion = "https://thecolony.ai/c/ozma"
 
 [project.scripts]
+ozma = "ozma:main"
 ozma-check-ledger = "ozma_check_ledger:main"
 
 [tool.hatch.version]

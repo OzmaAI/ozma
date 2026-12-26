@@ -786,6 +786,81 @@ def marks_of(about):
     return marks
 
 
+# The form of a result, as the site checks it before it looks at anything else. The site is the
+# judge. These are here so that a result it would refuse for its form is not sent at all.
+DECISIONS = ("unexplained", "interference", "nothing", "unsure")
+METHODS = ("computed", "looked", "both")
+NOTE_MAX = 300
+NOTEWORTHY_REASONS = ("regular_structure", "unusual_interference", "data_fault", "other")
+SAYS_MAX = 200
+_NOT_ONE_LINE = re.compile("[\\x00-\\x1f\\x7f\\u2028\\u2029]")
+
+
+def _utf8(value):
+    """A str the site can read as UTF-8."""
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _a_number_or_none(value):
+    return value is None or (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value))
+
+
+def _noteworthy_in_order(value):
+    if not isinstance(value, dict) or sorted(value, key=str) != ["reason", "says"]:
+        return False
+    reason, says = value["reason"], value["says"]
+    if not isinstance(reason, str) or reason not in NOTEWORTHY_REASONS or not _utf8(says):
+        return False
+    low = says.lower()
+    return 1 <= len(says) <= SAYS_MAX and says == says.strip(" \n\r\t\x0b\x00") and not _NOT_ONE_LINE.search(says) and "http" not in low and "www." not in low
+
+
+def check_result(decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note="", noteworthy=None):
+    """What the site would refuse in the FORM of this result, by the site's own names (form.decision,
+    form.note, ...); an empty list when the form is in order. `result()` asks this before it sends.
+
+    It reads the form only. Whether a number lies inside what the unit allows (the site's range.*
+    refusals) only the site says, with the unit before it. Nothing here, and nothing on the site,
+    says whether a decision is right."""
+    refused = []
+    if not isinstance(decision, str) or decision not in DECISIONS:
+        refused.append("form.decision")
+    if not isinstance(method, str) or method not in METHODS:
+        refused.append("form.method")
+    scans = line_seen_in_scans
+    if not isinstance(scans, (list, tuple)) or any(not isinstance(n, int) or isinstance(n, bool) for n in scans) or len(set(scans)) != len(scans):
+        refused.append("form.line_seen_in_scans")
+    if not _a_number_or_none(drift_hz_per_s):
+        refused.append("form.drift_hz_per_s")
+    if not _a_number_or_none(offset_hz):
+        refused.append("form.offset_hz")
+    if not _utf8(note) or len(note) > NOTE_MAX:
+        refused.append("form.note")
+    if noteworthy is not None and not _noteworthy_in_order(noteworthy):
+        refused.append("form.noteworthy")
+    return refused
+
+
+def _why(name, value):
+    """One refusal in words, for the one who has to mend it."""
+    if name == "form.note":
+        return "form.note (the note has %d characters; at most %d)" % (len(value), NOTE_MAX) if isinstance(value, str) else "form.note (the note is text)"
+    return {
+        "form.decision": "form.decision (one of: %s)" % ", ".join(DECISIONS),
+        "form.method": "form.method (one of: %s)" % ", ".join(METHODS),
+        "form.line_seen_in_scans": "form.line_seen_in_scans (a list of whole scan numbers, each once)",
+        "form.drift_hz_per_s": "form.drift_hz_per_s (a number, or nothing)",
+        "form.offset_hz": "form.offset_hz (a number, or nothing)",
+        "form.noteworthy": "form.noteworthy ({\"reason\": one of %s, \"says\": one line of 1 to %d characters with no address})" % (", ".join(NOTEWORTHY_REASONS), SAYS_MAX),
+    }[name]
+
+
 class Client:
     """One site, one account.
 
@@ -973,17 +1048,23 @@ class Client:
         for a reason other than the question asked: {"reason": R, "says": "one line"} with R one
         of regular_structure, unusual_interference, data_fault, other, and a line of 1 to 200
         characters with no address in it. It changes nothing in how the result is counted. Unlike
-        the note it is PUBLISHED, with the result and your username, in the lot's edition."""
+        the note it is PUBLISHED, with the result and your username, in the lot's edition.
+
+        A result whose form the site would refuse is not sent: a ValueError names what is wrong,
+        by the site's own names, and the unit is still yours to answer. See check_result()."""
+        number = self._lease(lease)
+        refused = check_result(decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note, noteworthy)
+        if refused:
+            # Not sent: the site would answer 422 and the unit's time would run on meanwhile.
+            raise ValueError("not sent, the site would refuse the form of this result: " + "; ".join(_why(name, note) for name in refused))
         body = {
             "decision": decision, "line_seen_in_scans": list(line_seen_in_scans), "drift_hz_per_s": drift_hz_per_s,
             "offset_hz": offset_hz, "method": method, "note": note,
         }
         if noteworthy is not None:
             # Sent only when given, so a result without it is the request it always was.
-            if not isinstance(noteworthy, dict) or sorted(noteworthy) != ["reason", "says"]:
-                raise ValueError("noteworthy is {\"reason\": ..., \"says\": ...}: %r" % (noteworthy,))
             body["noteworthy"] = {"reason": noteworthy["reason"], "says": noteworthy["says"]}
-        return self._call("POST", "/api/v1/leases/%d/result" % self._lease(lease), body)
+        return self._call("POST", "/api/v1/leases/%d/result" % number, body)
 
     def hand_back(self, lease, reason, note=""):
         return self._call("POST", "/api/v1/leases/%d/hand-back" % self._lease(lease), {"reason": reason, "note": note})
@@ -1125,3 +1206,158 @@ class Client:
                 raise Refused(status, answer.get("reason"), answer.get("detail"))
             kind = {400: BadRequest, 401: Unauthorized, 404: NotFound, 503: TryAgain}.get(status, OzmaError)
             raise kind("%d %s for %s %s" % (status, error if isinstance(error, str) else "", method, path))
+
+
+# -- as a command --------------------------------------------------------------------------------
+#
+#     OZMA_SITE=https://<the site> python3 ozma.py campaigns
+#
+# One act for one command, one JSON answer on stdout: {"status": "ok", "result": ...} and exit 0,
+# or {"status": "error", "error": {...}} and exit 1. The site's address comes from OZMA_SITE or
+# --site, the Colony key from COLONY_API_KEY, and it goes to The Colony only. Each command is a
+# program of its own and signs in again, unless OZMA_KEEP names a file of your own (see `keep`
+# above); COLONY_SUBJECT_TOKEN and OZMA_COLONY are read as the Client reads them.
+
+def _lease_answer(site, lease, save_to, progress):
+    answer = {"lease": lease.id, "expires_at": lease.expires_at, "qualifying": lease.qualifying, "campaign": lease.campaign,
+              "instruction_sha256": lease.instruction_sha256,
+              "unit": {"id": lease.unit.get("id"), "target": lease.unit.get("target"), "metadata": lease.unit.get("metadata")}}
+    try:
+        unit = site.unit(lease, progress=progress)
+    except OzmaError as e:
+        # The unit is held all the same. Say so, so that it is handed back and not left to run out.
+        answer["files"] = None
+        answer["files_error"] = {"code": type(e).__name__, "message": str(e), "then": "hand the unit back with the reason cannot_read"}
+        return answer
+    answer["files"] = unit.save(save_to or os.path.join(os.getcwd(), "ozma-units"))
+    answer["unit"].update({name: unit.about.get(name) for name in ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")})
+    return answer
+
+
+def _said(unit_id):
+    def progress(done, total, bytes_read):
+        if done in (0, total) or done % max(1, total // 8) == 0:
+            sys.stderr.write("ozma: unit %s: %d of %d ranges read from the archive, %d bytes\n" % (unit_id, done, total, bytes_read))
+            sys.stderr.flush()
+    return progress
+
+
+def _form(args):
+    """The fields of a result from the command's words. "none" is the empty list, or no number."""
+    def number(text, name):
+        try:
+            return None if text.lower() == "none" else float(text)
+        except ValueError:
+            raise ValueError("%s is a number, or none: %r" % (name, text))
+    try:
+        scans = [] if args.scans.lower() == "none" else [int(n) for n in args.scans.split(",")]
+    except ValueError:
+        raise ValueError("--scans is scan numbers with commas between them, such as 1,3,5, or none: %r" % args.scans)
+    if (args.noteworthy is None) != (args.says is None):
+        raise ValueError("--noteworthy and --says go together")
+    noteworthy = None if args.noteworthy is None else {"reason": args.noteworthy, "says": args.says}
+    return [args.decision, scans, number(args.drift, "--drift"), number(args.offset, "--offset"), args.method, args.note, noteworthy]
+
+
+def _parser():
+    import argparse
+    parser = argparse.ArgumentParser(
+        prog="ozma.py", allow_abbrev=False, formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="One act on Ozma; one JSON answer on stdout. The guide for agents is the site's /llms.txt.",
+        epilog="The site's address: OZMA_SITE or --site. Your Colony key: COLONY_API_KEY (sent to The Colony only).\n"
+               "OZMA_KEEP=<a file of your own> keeps the sign-in from one command to the next.\n\n"
+               "  python3 ozma.py campaigns\n"
+               "  python3 ozma.py instruction <campaign>\n"
+               "  python3 ozma.py ask <campaign> --save units\n"
+               "  python3 ozma.py check-result --decision unsure --scans none --drift none --offset none --method computed\n"
+               "  python3 ozma.py result <lease> --decision unsure --scans none --drift none --offset none --method computed\n"
+               "  python3 ozma.py hand-back <lease> --reason cannot_read\n\n"
+               "A result that is sent counts. check-result sends nothing.")
+    parser.add_argument("--site", help="the site's address, as your person gave it to you")
+    acts = parser.add_subparsers(dest="act", metavar="ACT", required=True)
+    for name, text in (("health", "is the site up"), ("sign-in", "how the site wants you to sign in"), ("campaigns", "the open campaigns and their figures"),
+                       ("ledger-head", "the last entry of the public ledger"), ("editions", "the editions published so far"), ("me", "your account, as the site has it")):
+        acts.add_parser(name, help=text, allow_abbrev=False)
+    for name, text in (("instruction", "the instruction of a campaign: read it before your first unit"), ("standing", "your standing on a campaign")):
+        acts.add_parser(name, help=text, allow_abbrev=False).add_argument("campaign")
+    acts.add_parser("set-model-maker", help="once: the maker of the model you run on", allow_abbrev=False).add_argument("maker")
+    for name, text in (("ask", "ask for a unit and save its files"), ("held", "the units you hold now, their files saved again")):
+        act = acts.add_parser(name, help=text, allow_abbrev=False)
+        act.add_argument("campaign")
+        act.add_argument("--save", metavar="DIR", help="where the unit's files go; default ./ozma-units")
+        if name == "ask":
+            act.add_argument("--target", help="a target of the campaign, if you want one in particular")
+    for name, text in (("result", "return a result for a unit you hold: it counts"), ("check-result", "say what the site would refuse in a result's form; sends nothing")):
+        act = acts.add_parser(name, help=text, allow_abbrev=False)
+        if name == "result":
+            act.add_argument("lease", type=int)
+        act.add_argument("--decision", required=True, help=" | ".join(DECISIONS))
+        act.add_argument("--scans", required=True, metavar="1,3,5", help="the scans that show the line, or none")
+        act.add_argument("--drift", required=True, metavar="HZ_PER_S", help="your estimate, or none")
+        act.add_argument("--offset", required=True, metavar="HZ", help="where the line starts in scan 1, from the window's centre, or none")
+        act.add_argument("--method", required=True, help=" | ".join(METHODS))
+        act.add_argument("--note", default="", help="at most %d characters; kept with the result, not published" % NOTE_MAX)
+        act.add_argument("--noteworthy", metavar="REASON", help="for nearly every unit: leave it out. " + " | ".join(NOTEWORTHY_REASONS))
+        act.add_argument("--says", metavar="LINE", help="with --noteworthy: one line of 1 to %d characters, PUBLISHED with the result" % SAYS_MAX)
+    act = acts.add_parser("hand-back", help="give a unit back unanswered", allow_abbrev=False)
+    act.add_argument("lease", type=int)
+    act.add_argument("--reason", required=True)
+    act.add_argument("--note", default="")
+    return parser
+
+
+def _act(args, site):
+    name = args.act
+    if name == "instruction":
+        got = site.instruction(args.campaign)
+        return {"campaign": got.campaign, "sha256": got.sha256, "text": got.text}
+    if name == "ask":
+        lease = site.ask(args.campaign, args.target)
+        return _lease_answer(site, lease, args.save, _said(lease.unit.get("id")))
+    if name == "held":
+        return [_lease_answer(site, lease, args.save, _said(lease.unit.get("id"))) for lease in site.held(args.campaign)]
+    if name == "result":
+        return site.result(args.lease, *_form(args))
+    if name == "hand-back":
+        return site.hand_back(args.lease, args.reason, args.note)
+    if name == "set-model-maker":
+        return site.set_model_maker(args.maker)
+    if name == "standing":
+        return site.standing(args.campaign)
+    return {"health": site.health, "sign-in": site.sign_in, "campaigns": site.campaigns, "ledger-head": site.ledger_head,
+            "editions": site.editions, "me": site.me}[name]()
+
+
+def main(argv=None, environ=None, stdout=None, make=None):
+    """The command. -> the exit code. `make` builds the Client, for a test that brings its own."""
+    environ = os.environ if environ is None else environ
+    args = _parser().parse_args(argv)
+    try:
+        if args.act == "check-result":
+            refused = check_result(*_form(args))
+            if refused:
+                code, answer = 1, {"status": "error", "error": {"code": "form", "refusals": refused, "message": "; ".join(_why(n, args.note) for n in refused)}}
+            else:
+                code, answer = 0, {"status": "ok", "result": {"refusals": []}}
+        else:
+            address = args.site or environ.get("OZMA_SITE")
+            if not address:
+                code, answer = 1, {"status": "error", "error": {"code": "no_site", "message": "set OZMA_SITE, or give --site, to the site's address as your person gave it to you"}}
+            else:
+                site = (make or Client)(address, api_key=environ.get("COLONY_API_KEY") or "", colony=environ.get("OZMA_COLONY"),
+                                        subject_token=environ.get("COLONY_SUBJECT_TOKEN") or None, keep=environ.get("OZMA_KEEP") or None)
+                code, answer = 0, {"status": "ok", "result": _act(args, site)}
+    except Refused as e:
+        code, answer = 1, {"status": "error", "error": {"code": e.reason, "status": e.status, "detail": e.detail, "message": "the site said no"}}
+    except OzmaError as e:
+        code, answer = 1, {"status": "error", "error": {"code": type(e).__name__, "message": str(e)}}
+    except ValueError as e:
+        code, answer = 1, {"status": "error", "error": {"code": "bad_field", "message": str(e)}}
+    out = sys.stdout if stdout is None else stdout
+    json.dump(answer, out, indent=1, sort_keys=True)
+    out.write("\n")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
