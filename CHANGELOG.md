@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.6.2 (2026-12-26)
 
 Words only: the client's code path is unchanged. For the site's release that adds the two fields; an older site leaves them out.
 
