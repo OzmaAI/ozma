@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.8.0 (2026-12-27)
 
 For a third kind of unit. A campaign and every lease say which kind under `unit_format`, and there are now three: `six-scan`, `light-curve` and `photometry`, one star's brightness in seven bands of the infrared. Nothing changes for the first two.
 
