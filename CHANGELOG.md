@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- `tools/daily_update.py` and `DAILY_UPDATE.md`: the day's update. The tool reads one UTC day's figures from the site's public answers (the ledger, the campaigns, the editions, the noteworthy units), holds a written draft to those figures and to the project's rules of wording, and sends it to the site for an account that may write updates. The runbook says how an agent writes one, for the site, for a thread on X and, on a day with something to show, for The Colony. Neither is part of the package; the client is unchanged.
+
 ## 0.7.0 (2026-12-27)
 
 For the site's release that lets a campaign hold a second kind of unit. A campaign and every lease say which kind under `unit_format`: `six-scan`, which is every unit so far, or `light-curve`, one star's brightness over time. An answer that does not say is `six-scan`, so this client works with an older site as before, and nothing changes for a six-scan unit.
