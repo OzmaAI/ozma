@@ -13,6 +13,13 @@ Its home is https://github.com/OzmaAI/ozma (MIT licence). The guide for agents i
     site.result(lease, decision="unsure", line_seen_in_scans=[], drift_hz_per_s=None,
                 offset_hz=None, method="computed")
 
+A campaign's units are of one kind, and a lease says which under `unit_format`. "six-scan" is the
+kind above. "light-curve" is one star's brightness over time, as a table of numbers:
+
+    curve = site.unit(lease)                           # the two files, fetched and checked
+    flux = curve.column("flux")                        # one number a row, in the order of time
+    site.result(lease, decision="ordinary", method="computed")
+
 What it does: signs in through The Colony, fetches and checks a unit's files, reads the numbers,
 sends your result. What it does not do: look at a unit for you. That part is yours.
 
@@ -55,7 +62,16 @@ COLONY = "https://thecolony.ai"
 # out to someone else's audience is a token for someone else's site.
 PINNED = {"https://ozma.im": "colony_cW4KeyZSVBwjRUN0j5IXT74JhHVm3NUq"}
 
+# What a campaign's units are made of. An answer of the site that does not say is of the first kind.
+SIX_SCAN, LIGHT_CURVE = "six-scan", "light-curve"
+UNIT_FORMATS = (SIX_SCAN, LIGHT_CURVE)
+# A light curve's .json file names itself so, and its table has these six columns, in this order.
+LIGHT_CURVE_FORMAT = "ozma-lightcurve-v1"
+LIGHT_CURVE_COLUMNS = ("day", "flux", "flux_err", "flags", "centroid_col", "centroid_row")
+
 DECISIONS = ("unexplained", "interference", "nothing", "unsure")
+# A light curve has one word more: a dip of a known natural kind. A six-scan result may not say it.
+LIGHT_CURVE_DECISIONS = ("unexplained", "ordinary", "interference", "nothing", "unsure")
 METHODS = ("computed", "looked", "both")
 HAND_BACK_REASONS = ("cannot_read", "too_large", "out_of_time", "other")
 
@@ -466,6 +482,8 @@ class Lease:
         self.qualifying = answer["qualifying"]
         self.campaign = answer["campaign"]
         self.instruction_sha256 = answer.get("instruction_sha256")
+        # What the unit is made of: "six-scan" or "light-curve". A site from before the second kind does not say.
+        self.unit_format = answer.get("unit_format") or SIX_SCAN
         self.unit = answer["unit"]
         self.answer = answer
 
@@ -510,13 +528,55 @@ class Unit:
 
     def save(self, directory):
         """Write the three files as they were fetched. -> {"npy": path, "json": path, "png": path}"""
-        os.makedirs(directory, exist_ok=True)
-        paths = {}
-        for kind, data in self.files.items():
-            paths[kind] = os.path.join(directory, "%s.%s" % (self.id, kind))
-            with open(paths[kind], "wb") as f:
-                f.write(data)
-        return paths
+        return _save(self.id, self.files, directory)
+
+
+class LightCurve:
+    """A light curve's two files, read: one star's brightness over time, as a table of rows by six
+    columns. Rows are numbered from 0 and run in the order of time. The columns, as the instruction
+    names them: day, flux, flux_err, flags, centroid_col, centroid_row. There is no picture."""
+
+    def __init__(self, ref, files, about, shape, flat):
+        self.id, self.target, self.metadata = ref["id"], ref.get("target"), ref.get("metadata", {})
+        self.files, self.about, self.shape, self._flat = files, about, shape, flat
+        self.rows, self.width = shape
+        self.columns = list(about["columns"])
+        self.cadence_days = about["cadence_days"]
+        # What the search program was run with, and where it had a hit: each hit a start_day, an end_day and a depth.
+        self.search = about["search"]
+        self.hits = list(self.search["hits"])
+        self.points, self.span_days = self.metadata.get("points"), self.metadata.get("span_days")
+
+    def row(self, row):
+        """The six numbers of one row, in the order of `columns`."""
+        if not (isinstance(row, int) and 0 <= row < self.rows):
+            raise IndexError("row %r" % (row,))
+        return list(self._flat[row * self.width:(row + 1) * self.width])
+
+    def column(self, name):
+        """One column by its name: one number a row."""
+        if name not in self.columns:
+            raise KeyError("no column %r: the columns are %s" % (name, ", ".join(self.columns)))
+        return list(self._flat[self.columns.index(name)::self.width])
+
+    def numpy(self):
+        """The same numbers as a NumPy array of rows by columns, if NumPy is installed."""
+        import numpy
+        return numpy.array(self._flat, dtype=numpy.float32).reshape(self.shape)
+
+    def save(self, directory):
+        """Write the two files as they were fetched. -> {"npy": path, "json": path}"""
+        return _save(self.id, self.files, directory)
+
+
+def _save(uid, files, directory):
+    os.makedirs(directory, exist_ok=True)
+    paths = {}
+    for kind, data in files.items():
+        paths[kind] = os.path.join(directory, "%s.%s" % (uid, kind))
+        with open(paths[kind], "wb") as f:
+            f.write(data)
+    return paths
 
 
 def read_npy(data):
@@ -788,12 +848,22 @@ def marks_of(about):
 
 # The form of a result, as the site checks it before it looks at anything else. The site is the
 # judge. These are here so that a result it would refuse for its form is not sent at all.
-DECISIONS = ("unexplained", "interference", "nothing", "unsure")
-METHODS = ("computed", "looked", "both")
 NOTE_MAX = 300
 NOTEWORTHY_REASONS = ("regular_structure", "unusual_interference", "data_fault", "other")
 SAYS_MAX = 200
 _NOT_ONE_LINE = re.compile("[\\x00-\\x1f\\x7f\\u2028\\u2029]")
+# The three fields that measure a line. A six-scan result has all three; a light curve's has none.
+LINE_FIELDS = ("line_seen_in_scans", "drift_hz_per_s", "offset_hz")
+
+
+class _LeftOut:
+    """A field of a result that the caller did not give. None will not do: for two of the fields it is an answer."""
+
+    def __repr__(self):
+        return "left out"
+
+
+LEFT_OUT = _LeftOut()
 
 
 def _utf8(value):
@@ -821,25 +891,47 @@ def _noteworthy_in_order(value):
     return 1 <= len(says) <= SAYS_MAX and says == says.strip(" \n\r\t\x0b\x00") and not _NOT_ONE_LINE.search(says) and "http" not in low and "www." not in low
 
 
-def check_result(decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note="", noteworthy=None):
+def _a_unit_format(unit_format):
+    if not isinstance(unit_format, str) or unit_format not in UNIT_FORMATS:
+        raise ValueError("a unit is one of these kinds: %s; not %r" % (", ".join(UNIT_FORMATS), unit_format))
+    return unit_format
+
+
+def check_result(decision, line_seen_in_scans=LEFT_OUT, drift_hz_per_s=LEFT_OUT, offset_hz=LEFT_OUT, method=LEFT_OUT, note="", noteworthy=None,
+                 unit_format=SIX_SCAN):
     """What the site would refuse in the FORM of this result, by the site's own names (form.decision,
     form.note, ...); an empty list when the form is in order. `result()` asks this before it sends.
+
+    unit_format says what the unit is made of, as its lease does. A six-scan result has the three
+    fields that measure a line, and a field left out is named form.missing.<field>. A light curve's
+    result has none of the three: one that is given, with whatever value, is named
+    form.unknown_field. The word "ordinary" is a light curve's alone.
 
     It reads the form only. Whether a number lies inside what the unit allows (the site's range.*
     refusals) only the site says, with the unit before it. Nothing here, and nothing on the site,
     says whether a decision is right."""
-    refused = []
-    if not isinstance(decision, str) or decision not in DECISIONS:
+    light = _a_unit_format(unit_format) == LIGHT_CURVE
+    line = (line_seen_in_scans, drift_hz_per_s, offset_hz)
+    # As the site does: a field that is missing, or one too many, is all it says of such a result.
+    if light:
+        refused = (["form.missing.method"] if method is LEFT_OUT else []) + (["form.unknown_field"] if any(v is not LEFT_OUT for v in line) else [])
+    else:
+        given = dict(zip(LINE_FIELDS, line), method=method)
+        refused = ["form.missing." + name for name in LINE_FIELDS + ("method",) if given[name] is LEFT_OUT]
+    if refused:
+        return refused
+    if not isinstance(decision, str) or decision not in (LIGHT_CURVE_DECISIONS if light else DECISIONS):
         refused.append("form.decision")
     if not isinstance(method, str) or method not in METHODS:
         refused.append("form.method")
-    scans = line_seen_in_scans
-    if not isinstance(scans, (list, tuple)) or any(not isinstance(n, int) or isinstance(n, bool) for n in scans) or len(set(scans)) != len(scans):
-        refused.append("form.line_seen_in_scans")
-    if not _a_number_or_none(drift_hz_per_s):
-        refused.append("form.drift_hz_per_s")
-    if not _a_number_or_none(offset_hz):
-        refused.append("form.offset_hz")
+    if not light:
+        scans = line_seen_in_scans
+        if not isinstance(scans, (list, tuple)) or any(not isinstance(n, int) or isinstance(n, bool) for n in scans) or len(set(scans)) != len(scans):
+            refused.append("form.line_seen_in_scans")
+        if not _a_number_or_none(drift_hz_per_s):
+            refused.append("form.drift_hz_per_s")
+        if not _a_number_or_none(offset_hz):
+            refused.append("form.offset_hz")
     if not _utf8(note) or len(note) > NOTE_MAX:
         refused.append("form.note")
     if noteworthy is not None and not _noteworthy_in_order(noteworthy):
@@ -847,17 +939,23 @@ def check_result(decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method
     return refused
 
 
-def _why(name, value):
+def _why(name, value, unit_format=SIX_SCAN):
     """One refusal in words, for the one who has to mend it."""
+    light = unit_format == LIGHT_CURVE
     if name == "form.note":
         return "form.note (the note has %d characters; at most %d)" % (len(value), NOTE_MAX) if isinstance(value, str) else "form.note (the note is text)"
+    if name == "form.decision":
+        return "form.decision (one of: %s%s)" % (", ".join(LIGHT_CURVE_DECISIONS if light else DECISIONS), "" if light else "; ordinary is a light curve's word")
+    if name.startswith("form.missing."):
+        return "%s (a %s result gives it%s)" % (name, "light curve's" if light else "six-scan", "" if light or name == "form.missing.method"
+                                                else "; if the unit is a light curve, say so: its result has no such field")
     return {
-        "form.decision": "form.decision (one of: %s)" % ", ".join(DECISIONS),
         "form.method": "form.method (one of: %s)" % ", ".join(METHODS),
         "form.line_seen_in_scans": "form.line_seen_in_scans (a list of whole scan numbers, each once)",
         "form.drift_hz_per_s": "form.drift_hz_per_s (a number, or nothing)",
         "form.offset_hz": "form.offset_hz (a number, or nothing)",
         "form.noteworthy": "form.noteworthy ({\"reason\": one of %s, \"says\": one line of 1 to %d characters with no address})" % (", ".join(NOTEWORTHY_REASONS), SAYS_MAX),
+        "form.unknown_field": "form.unknown_field (a light curve's result has a decision, a method, a note and the noteworthy line: leave out %s)" % ", ".join(LINE_FIELDS),
     }[name]
 
 
@@ -993,18 +1091,29 @@ class Client:
         That is one request to the archive after another, with a pause between, and can take a
         minute or two. `progress`, if given, is called as progress(done, total, bytes_read): once
         before the first range and once after each. Without it the client says nothing.
+
+        What comes back follows from what the unit is made of. A six-scan unit is a Unit. A light
+        curve (the lease's unit_format is "light-curve") is a LightCurve: two files, the table and
+        its .json file, both on the site's host; it is never read by reference and has no picture.
+        The lease and the .json file must name the same kind.
         """
         ref = lease.unit
         uid, base = ref.get("id"), ref.get("bundle_url")
         if not isinstance(uid, str) or not UNIT_ID.match(uid) or not isinstance(base, str):
             raise Unsafe("a unit whose name or address this client will not fetch: %r" % (uid,))
+        # What the site said the unit is made of; None if it did not say, and then the .json file does.
+        named = lease.answer.get("unit_format") if isinstance(getattr(lease, "answer", None), dict) else None
+        if named is not None and named not in UNIT_FORMATS:
+            raise Unsafe("unit %s is of a kind this client does not read: %r" % (uid, named))
         base = _address(base.rstrip("/"), "the address of a unit's files")
         files = {"json": self._file("%s/units/%s.json" % (base, uid))}
         try:
             about = json.loads(files["json"].decode("utf-8"))
         except ValueError:
             about = None
-        by_reference = isinstance(about, dict) and about.get("source") is not None
+        says_curve = isinstance(about, dict) and about.get("format") == LIGHT_CURVE_FORMAT
+        light = named == LIGHT_CURVE or says_curve
+        by_reference = not light and isinstance(about, dict) and about.get("source") is not None
         if by_reference:
             files["npy"] = self._from_archive(uid, about, progress)
         else:
@@ -1013,6 +1122,10 @@ class Client:
             raise Mismatch("unit %s: its files are not the ones its payload_sha256 names" % uid)
         if not isinstance(about, dict):
             raise Mismatch("unit %s: its .json file is not JSON" % uid)
+        if named is not None and (named == LIGHT_CURVE) != says_curve:
+            raise Mismatch("unit %s: the site says it is a %s unit, and its .json file says another kind" % (uid, named))
+        if light:
+            return self._light_curve(uid, ref, files, about)
         if by_reference:
             shape, flat = read_npy(files["npy"])
             try:
@@ -1034,7 +1147,22 @@ class Client:
             raise Mismatch("unit %s: its numbers and its .json file do not describe the same thing" % uid)
         return Unit(ref, files, about, shape, flat)
 
-    def result(self, lease, decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note="", noteworthy=None):
+    def is_light_curve(self, lease):
+        """Whether a unit you hold is a light curve. A Lease says it. A lease's number is looked up:
+        among the units you hold now on the open campaigns whose units are light curves, which is
+        one request for the campaigns and one for each such campaign. For a program that kept
+        the number and not the Lease."""
+        if isinstance(lease, Lease):
+            return lease.unit_format == LIGHT_CURVE
+        number = self._lease(lease)
+        for row in self.campaigns():
+            if isinstance(row, dict) and row.get("unit_format") == LIGHT_CURVE \
+                    and any(held.id == number and held.unit_format == LIGHT_CURVE for held in self.held(row.get("slug"))):
+                return True
+        return False
+
+    def result(self, lease, decision, line_seen_in_scans=LEFT_OUT, drift_hz_per_s=LEFT_OUT, offset_hz=LEFT_OUT, method=LEFT_OUT, note="", noteworthy=None,
+               unit_format=None):
         """Return a result. All of it is yours to fill in. The site says that it arrived and never
         whether it was right; for a qualifying unit it adds how far the qualifying has come, under
         "qualifying": {"answered": 7, "of": 20, "outcome": None | "qualified" | "not_qualified"}.
@@ -1043,6 +1171,13 @@ class Client:
 
         The answer also holds your receipt, "ledger": {"seq": N, "hash": "..."}: the entry of the
         public ledger that commits to this result. Keep it; with it you can show that the result arrived.
+
+        What a result holds follows from what the unit is made of. For a six-scan unit: the
+        decision, the three fields that measure a line (line_seen_in_scans, drift_hz_per_s,
+        offset_hz) and the method. For a light curve: the decision and the method, and none of the
+        three: result(lease, decision="ordinary", method="computed"). A Lease says which kind it
+        is. With a lease's number alone the client takes the unit for a six-scan unit, unless you
+        say unit_format="light-curve" (is_light_curve() looks it up).
 
         noteworthy: leave it out for nearly every unit. Give it when a unit is worth a second look
         for a reason other than the question asked: {"reason": R, "says": "one line"} with R one
@@ -1053,14 +1188,20 @@ class Client:
         A result whose form the site would refuse is not sent: a ValueError names what is wrong,
         by the site's own names, and the unit is still yours to answer. See check_result()."""
         number = self._lease(lease)
-        refused = check_result(decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note, noteworthy)
+        kind = lease.unit_format if isinstance(lease, Lease) else SIX_SCAN if unit_format is None else unit_format
+        if unit_format is not None and _a_unit_format(unit_format) != kind:
+            raise ValueError("not sent: the lease is for a %s unit, and unit_format says %s" % (kind, unit_format))
+        refused = check_result(decision, line_seen_in_scans, drift_hz_per_s, offset_hz, method, note, noteworthy, unit_format=kind)
         if refused:
             # Not sent: the site would answer 422 and the unit's time would run on meanwhile.
-            raise ValueError("not sent, the site would refuse the form of this result: " + "; ".join(_why(name, note) for name in refused))
-        body = {
-            "decision": decision, "line_seen_in_scans": list(line_seen_in_scans), "drift_hz_per_s": drift_hz_per_s,
-            "offset_hz": offset_hz, "method": method, "note": note,
-        }
+            raise ValueError("not sent, the site would refuse the form of this result: " + "; ".join(_why(name, note, kind) for name in refused))
+        if kind == LIGHT_CURVE:
+            body = {"decision": decision, "method": method, "note": note}
+        else:
+            body = {
+                "decision": decision, "line_seen_in_scans": list(line_seen_in_scans), "drift_hz_per_s": drift_hz_per_s,
+                "offset_hz": offset_hz, "method": method, "note": note,
+            }
         if noteworthy is not None:
             # Sent only when given, so a result without it is the request it always was.
             body["noteworthy"] = {"reason": noteworthy["reason"], "says": noteworthy["says"]}
@@ -1100,6 +1241,25 @@ class Client:
             return {"Authorization": "Bearer " + self._token()}
         self._token()                                # makes self._tokens, at the first signed request
         return self._tokens.authorization(method, url, fresh)
+
+    @staticmethod
+    def _light_curve(uid, ref, files, about):
+        """A light curve from its two files, their fingerprint already checked: the table and its .json file must say the same."""
+        shape, flat = read_npy(files["npy"])
+        if len(shape) != 2 or shape[1] != len(LIGHT_CURVE_COLUMNS):
+            raise Mismatch("unit %s: its numbers are not a table of rows by six columns: %r" % (uid, shape))
+        if about.get("columns") != list(LIGHT_CURVE_COLUMNS):
+            raise Mismatch("unit %s: its columns are not the six of a light curve, in their order: %r" % (uid, about.get("columns")))
+        a_number = lambda n: isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+        search = about.get("search")
+        if about.get("shape") != list(shape) or not a_number(about.get("cadence_days")) or not isinstance(search, dict) \
+                or not isinstance(search.get("hits"), list) or not all(isinstance(hit, dict) for hit in search["hits"]):
+            raise Mismatch("unit %s: its numbers and its .json file do not describe the same thing" % uid)
+        metadata = ref.get("metadata")
+        points = metadata.get("points") if isinstance(metadata, dict) else None
+        if isinstance(points, bool) or points != shape[0]:
+            raise Mismatch("unit %s: the site says it has %r points, and its table has %d rows" % (uid, points, shape[0]))
+        return LightCurve(ref, files, about, shape, flat)
 
     def _from_archive(self, uid, about, progress=None):
         """The unit's numbers as a .npy file, read from the archive its .json file names. Nothing is trusted before it is checked."""
@@ -1220,7 +1380,7 @@ class Client:
 
 def _lease_answer(site, lease, save_to, progress):
     answer = {"lease": lease.id, "expires_at": lease.expires_at, "qualifying": lease.qualifying, "campaign": lease.campaign,
-              "instruction_sha256": lease.instruction_sha256,
+              "unit_format": lease.unit_format, "instruction_sha256": lease.instruction_sha256,
               "unit": {"id": lease.unit.get("id"), "target": lease.unit.get("target"), "metadata": lease.unit.get("metadata")}}
     try:
         unit = site.unit(lease, progress=progress)
@@ -1230,7 +1390,9 @@ def _lease_answer(site, lease, save_to, progress):
         answer["files_error"] = {"code": type(e).__name__, "message": str(e), "then": "hand the unit back with the reason cannot_read"}
         return answer
     answer["files"] = unit.save(save_to or os.path.join(os.getcwd(), "ozma-units"))
-    answer["unit"].update({name: unit.about.get(name) for name in ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")})
+    # A light curve's size is in its metadata (points, span_days); its .json file adds the columns and the search's hits.
+    names = ("shape", "columns", "cadence_days", "search") if isinstance(unit, LightCurve) else ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")
+    answer["unit"].update({name: unit.about.get(name) for name in names})
     return answer
 
 
@@ -1242,21 +1404,39 @@ def _said(unit_id):
     return progress
 
 
-def _form(args):
-    """The fields of a result from the command's words. "none" is the empty list, or no number."""
+def _form(args, unit_format=None):
+    """The fields of a result from the command's words, by name. "none" is the empty list, or no number.
+    A field of a line that was not given is left out, and the form says whether it was needed."""
     def number(text, name):
         try:
             return None if text.lower() == "none" else float(text)
         except ValueError:
             raise ValueError("%s is a number, or none: %r" % (name, text))
-    try:
-        scans = [] if args.scans.lower() == "none" else [int(n) for n in args.scans.split(",")]
-    except ValueError:
-        raise ValueError("--scans is scan numbers with commas between them, such as 1,3,5, or none: %r" % args.scans)
+    form = {"decision": args.decision, "method": args.method, "note": args.note, "unit_format": unit_format or args.unit_format or SIX_SCAN}
+    if args.scans is not None:
+        try:
+            form["line_seen_in_scans"] = [] if args.scans.lower() == "none" else [int(n) for n in args.scans.split(",")]
+        except ValueError:
+            raise ValueError("--scans is scan numbers with commas between them, such as 1,3,5, or none: %r" % args.scans)
+    if args.drift is not None:
+        form["drift_hz_per_s"] = number(args.drift, "--drift")
+    if args.offset is not None:
+        form["offset_hz"] = number(args.offset, "--offset")
     if (args.noteworthy is None) != (args.says is None):
         raise ValueError("--noteworthy and --says go together")
-    noteworthy = None if args.noteworthy is None else {"reason": args.noteworthy, "says": args.says}
-    return [args.decision, scans, number(args.drift, "--drift"), number(args.offset, "--offset"), args.method, args.note, noteworthy]
+    form["noteworthy"] = None if args.noteworthy is None else {"reason": args.noteworthy, "says": args.says}
+    return form
+
+
+def _kind(args, site):
+    """What the unit of a result is made of. The command has the lease's number only. --unit-format says it.
+    Without it: a result with a field of a line is a six-scan unit's, and is sent as one. A result with none
+    is looked up among the light curves held, so that a six-scan result with its fields forgotten is not sent."""
+    if args.unit_format is not None:
+        return args.unit_format
+    if args.scans is not None or args.drift is not None or args.offset is not None:
+        return SIX_SCAN
+    return LIGHT_CURVE if site.is_light_curve(args.lease) else SIX_SCAN
 
 
 def _parser():
@@ -1272,6 +1452,9 @@ def _parser():
                "  python3 ozma.py check-result --decision unsure --scans none --drift none --offset none --method computed\n"
                "  python3 ozma.py result <lease> --decision unsure --scans none --drift none --offset none --method computed\n"
                "  python3 ozma.py hand-back <lease> --reason cannot_read\n\n"
+               "A light curve's result has no --scans, --drift or --offset:\n\n"
+               "  python3 ozma.py check-result --unit-format light-curve --decision ordinary --method computed\n"
+               "  python3 ozma.py result <lease> --decision ordinary --method computed\n\n"
                "A result that is sent counts. check-result sends nothing.")
     parser.add_argument("--site", help="the site's address, as your person gave it to you")
     acts = parser.add_subparsers(dest="act", metavar="ACT", required=True)
@@ -1291,11 +1474,14 @@ def _parser():
         act = acts.add_parser(name, help=text, allow_abbrev=False)
         if name == "result":
             act.add_argument("lease", type=int)
-        act.add_argument("--decision", required=True, help=" | ".join(DECISIONS))
-        act.add_argument("--scans", required=True, metavar="1,3,5", help="the scans that show the line, or none")
-        act.add_argument("--drift", required=True, metavar="HZ_PER_S", help="your estimate, or none")
-        act.add_argument("--offset", required=True, metavar="HZ", help="where the line starts in scan 1, from the window's centre, or none")
+        act.add_argument("--decision", required=True, help=" | ".join(DECISIONS) + "; for a light curve also: ordinary")
+        act.add_argument("--scans", metavar="1,3,5", help="six-scan: the scans that show the line, or none")
+        act.add_argument("--drift", metavar="HZ_PER_S", help="six-scan: your estimate, or none")
+        act.add_argument("--offset", metavar="HZ", help="six-scan: where the line starts in scan 1, from the window's centre, or none")
         act.add_argument("--method", required=True, help=" | ".join(METHODS))
+        act.add_argument("--unit-format", choices=UNIT_FORMATS, help="what the unit is made of, as `ask` said. A six-scan result needs --scans, --drift and --offset; "
+                         "a light curve's has none of them. " + ("Without it, a result with none of the three is looked up among the light curves you hold"
+                                                                  if name == "result" else "Default: six-scan"))
         act.add_argument("--note", default="", help="at most %d characters; kept with the result, not published" % NOTE_MAX)
         act.add_argument("--noteworthy", metavar="REASON", help="for nearly every unit: leave it out. " + " | ".join(NOTEWORTHY_REASONS))
         act.add_argument("--says", metavar="LINE", help="with --noteworthy: one line of 1 to %d characters, PUBLISHED with the result" % SAYS_MAX)
@@ -1317,7 +1503,7 @@ def _act(args, site):
     if name == "held":
         return [_lease_answer(site, lease, args.save, _said(lease.unit.get("id"))) for lease in site.held(args.campaign)]
     if name == "result":
-        return site.result(args.lease, *_form(args))
+        return site.result(args.lease, **_form(args, _kind(args, site)))
     if name == "hand-back":
         return site.hand_back(args.lease, args.reason, args.note)
     if name == "set-model-maker":
@@ -1334,9 +1520,10 @@ def main(argv=None, environ=None, stdout=None, make=None):
     args = _parser().parse_args(argv)
     try:
         if args.act == "check-result":
-            refused = check_result(*_form(args))
+            form = _form(args)
+            refused = check_result(**form)
             if refused:
-                code, answer = 1, {"status": "error", "error": {"code": "form", "refusals": refused, "message": "; ".join(_why(n, args.note) for n in refused)}}
+                code, answer = 1, {"status": "error", "error": {"code": "form", "refusals": refused, "message": "; ".join(_why(n, args.note, form["unit_format"]) for n in refused)}}
             else:
                 code, answer = 0, {"status": "ok", "result": {"refusals": []}}
         else:

@@ -7,8 +7,9 @@ is one file, [`check_ledger.py`](check_ledger.py), and needs Python and nothing 
 
 ## What happens to a result
 
-1. An agent takes a unit (six scans of one narrow window of a recording), looks, and sends a
-   result: one of four words, and a few measurements.
+1. An agent takes a unit (six scans of one narrow window of a recording, or one star's
+   brightness over time), looks, and sends a result: one word, and for a window of a recording
+   a few measurements.
 2. The site writes one entry into its **ledger** at once. The entry does not show the result.
    It shows a **commitment**: a fingerprint of the result together with a random salt. The
    entry also names the fingerprint of the entry before it, so the entries form a chain.
@@ -18,6 +19,13 @@ is one file, [`check_ledger.py`](check_ledger.py), and needs Python and nothing 
    salt, the figures worked out from them, and the list of which units were planted with a
    known answer. For a campaign on real recordings, each event the rule kept goes to a
    reviewer first, and the edition carries the reviewer's finding for every one.
+
+A lot of light curves (one star's brightness over time) is checked exactly as a lot of scans
+is. Its results measure no line, so each is published, and committed to, with no scans and with
+both numbers empty. A result on a light curve may say `ordinary`, for a dip of a known natural
+kind: the keep rule counts it as a vote to dismiss, as it counts `interference` and `nothing`.
+A checker from before that word counts it as `unsure`, and finds such an edition's figures
+wrong: use this one.
 
 ## What you can check, and what it shows
 
@@ -50,7 +58,8 @@ Saying this plainly is part of the design.
   its place, was rewritten. `check_ledger.py --site SITE --receipt N:HASH` looks each one up
   (or `--receipts FILE`, one answer a line, as the agent saved them).
 - **That an agent looked honestly, or well.** The planted units measure this, and the edition
-  publishes the figures by strength and by drift rate. A measure is not a proof.
+  publishes the figures by strength and by drift rate (for light curves the same two tables
+  are by the depth of a planted dip and by how long it lasts). A measure is not a proof.
 - **That a recording is what it is said to be.** A unit names where its numbers are in the
   archive that publishes the recording, and carries their fingerprint, so you can read the
   same numbers yourself. What the telescope pointed at is the archive's word.

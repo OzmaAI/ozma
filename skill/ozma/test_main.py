@@ -25,6 +25,7 @@ class Site:
     made = []
     fails = None
     unit_fails = None
+    curves = False                          # whether the campaign's units are light curves
 
     def __init__(self, address, api_key=None, colony=None, subject_token=None, keep=None):
         self.address, self.api_key, self.colony, self.subject_token, self.calls = address, api_key, colony, subject_token, []
@@ -36,6 +37,15 @@ class Site:
             self.calls.append((name, args, kwargs))
             if Site.fails is not None:
                 raise Site.fails
+            if name == "is_light_curve":
+                return Site.curves
+            if name in ("ask", "held", "unit") and Site.curves:
+                lease = ozma.Lease({"lease": 52, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": False, "campaign": args[0], "unit_format": "light-curve",
+                                    "instruction_sha256": "cd" * 32, "unit": {"id": "c-00007", "target": None, "bundle_url": "https://files.example/lot",
+                                                                              "payload_sha256": "cd" * 32, "metadata": {"points": 2, "span_days": 0.25}}})
+                about = {"format": "ozma-lightcurve-v1", "id": "c-00007", "shape": [2, 6], "columns": list(ozma.LIGHT_CURVE_COLUMNS), "cadence_days": 0.25,
+                         "search": {"program": "dips-1", "threshold": 5.0, "half_window_days": 1.0, "min_rows": 3, "hits": []}}
+                return {"ask": lease, "held": [lease]}.get(name) or ozma.LightCurve(args[0].unit, {"npy": b"table", "json": b"{}"}, about, (2, 6), [0.0] * 12)
             if name == "ask":
                 return ozma.Lease({"lease": 4711, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": True, "campaign": args[0], "instruction_sha256": "ab" * 32,
                                    "unit": {"id": "u-00042", "target": "HIP 1234", "bundle_url": "https://files.example/lot", "payload_sha256": "cd" * 32,
@@ -58,7 +68,7 @@ class Site:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        Site.made, Site.fails, Site.unit_fails = [], None, None
+        Site.made, Site.fails, Site.unit_fails, Site.curves = [], None, None, False
         self.real = ozma.Client
         ozma.Client = Site
         self.addCleanup(lambda: setattr(ozma, "Client", self.real))
@@ -120,6 +130,55 @@ class Case(unittest.TestCase):
             self.assertEqual(("ask", ("range", "HIP 1234"), {}), Site.made[0].calls[0])
             # The address of the files and their fingerprint are the client's business, not the agent's.
             self.assertNotIn("bundle_url", json.dumps(answer))
+
+    def test_ask_saves_the_two_files_of_a_light_curve_and_shows_its_table(self):
+        Site.curves = True
+        with tempfile.TemporaryDirectory() as d:
+            code, answer = self.run_one({"action": "ask", "campaign": "dips", "save_to": d})
+            self.assertEqual(0, code)
+            got = answer["result"]
+            self.assertEqual((52, "dips", "light-curve"), (got["lease"], got["campaign"], got["unit_format"]))
+            self.assertEqual({"id": "c-00007", "target": None, "metadata": {"points": 2, "span_days": 0.25}, "shape": [2, 6],
+                              "columns": ["day", "flux", "flux_err", "flags", "centroid_col", "centroid_row"], "cadence_days": 0.25,
+                              "search": {"program": "dips-1", "threshold": 5.0, "half_window_days": 1.0, "min_rows": 3, "hits": []}}, got["unit"])
+            self.assertEqual({"npy": os.path.join(d, "c-00007.npy"), "json": os.path.join(d, "c-00007.json")}, got["files"])
+            self.assertEqual(["c-00007.json", "c-00007.npy"], sorted(os.listdir(d)))
+            code, answer = self.run_one({"action": "held", "campaign": "dips", "save_to": d})
+            self.assertEqual((0, ["light-curve"], [[2, 6]]), (code, [got["unit_format"] for got in answer["result"]], [got["unit"]["shape"] for got in answer["result"]]))
+        # A six-scan unit says its kind too, and is shown as it was.
+        Site.curves = False
+        with tempfile.TemporaryDirectory() as d:
+            got = self.run_one({"action": "ask", "campaign": "range", "save_to": d})[1]["result"]
+            self.assertEqual(("six-scan", [6, 2, 4]), (got["unit_format"], got["unit"]["shape"]))
+            self.assertNotIn("columns", got["unit"])
+
+    def test_a_light_curve_s_result_has_no_field_of_a_line(self):
+        light = {"method": "computed", "note": "", "noteworthy": None, "unit_format": "light-curve"}
+        # Told the kind, the skill asks nothing: one call of the client.
+        self.assertEqual(0, self.run_one({"action": "result", "lease": 52, "unit_format": "light-curve", "decision": "ordinary", "method": "computed"})[0])
+        self.assertEqual([("result", (52, "ordinary"), light)], Site.made[-1].calls)
+        # Not told, and with no field of a line: the lease is looked up among the light curves held.
+        Site.curves = True
+        mark = {"reason": "other", "says": "The flux steps down at day 2."}
+        self.assertEqual(0, self.run_one({"action": "result", "lease": 52, "decision": "unsure", "method": "looked", "note": "faint", "noteworthy": mark})[0])
+        self.assertEqual([("is_light_curve", (52,), {}), ("result", (52, "unsure"), dict(light, method="looked", note="faint", noteworthy=mark))], Site.made[-1].calls)
+        # A lease that is no light curve held: a six-scan result without its fields is not sent.
+        Site.curves = False
+        code, answer = self.run_one({"action": "result", "lease": 41, "decision": "nothing", "method": "looked"})
+        self.assertEqual((1, "missing_field", "this action needs the field 'line_seen_in_scans'"), (code, answer["error"]["code"], answer["error"]["message"]))
+        self.assertEqual(["is_light_curve"], [call[0] for call in Site.made[-1].calls])
+        # A six-scan result that names its kind goes as it always did.
+        six = {"action": "result", "lease": 41, "unit_format": "six-scan", "decision": "nothing", "line_seen_in_scans": [], "drift_hz_per_s": None, "offset_hz": None, "method": "looked"}
+        self.assertEqual(0, self.run_one(six)[0])
+        self.assertEqual([("result", (41, "nothing", [], None, None, "looked", "", None), {"unit_format": "six-scan"})], Site.made[-1].calls)
+        # What the real client makes of a result that does not fit its kind: named, and not sent. Nothing is asked of any site for it.
+        ozma.Client = self.real
+        for request, said in ((dict(six, unit_format="light-curve"), "form.unknown_field"), (dict(six, decision="ordinary"), "ordinary is a light curve's word"),
+                              ({"action": "result", "lease": 52, "unit_format": "light-curve", "decision": "ordinary", "method": "computed", "offset_hz": None}, "form.unknown_field"),
+                              ({"action": "result", "lease": 52, "unit_format": "lightcurve", "decision": "ordinary", "method": "computed"}, "unit_format is one of: six-scan, light-curve")):
+            code, answer = self.run_one(request)
+            self.assertEqual((1, "bad_field"), (code, answer["error"]["code"]), request)
+            self.assertIn(said, answer["error"]["message"])
 
     def test_progress_is_said_on_stderr_only_when_asked_and_the_answer_is_the_same(self):
         with tempfile.TemporaryDirectory() as d:

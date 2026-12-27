@@ -60,6 +60,11 @@ The bytes that are hashed (UTF-8, lines joined by one line feed, none at the end
 each line after the first written as name:value. Numbers are the decimal text Ozma stores
 (six places) or the word null; line_seen_in_scans is the scan numbers in rising order joined
 by commas; times are UTC as 2027-01-10T12:00:00Z.
+
+A lot of light curves (one star's brightness over time) is checked by the same lines. A result
+on a light curve measures no line: its line_seen_in_scans is empty and its two numbers are null,
+and it commits to them so. Its decision may be the word ordinary, which votes to dismiss. For
+its planted units the manifest's strength band is a depth and its drift band a duration.
 """
 import argparse
 import hashlib
@@ -182,7 +187,8 @@ def check_edition(entries, edition):
     return True, "%d commitments opened" % opened
 
 
-DISMISSING = ("interference", "nothing")
+# The words that vote to dismiss an event. "ordinary" is a light curve's word: a dip of a known natural kind.
+DISMISSING = ("interference", "ordinary", "nothing")
 FINAL = ("kept", "dismissed", "unresolved")
 Z = 1.959964  # a 95 % interval
 NEAR = 0.00006  # shares are printed with four places

@@ -1,5 +1,18 @@
 # Changes
 
+## Unreleased
+
+For the site's release that lets a campaign hold a second kind of unit. A campaign and every lease say which kind under `unit_format`: `six-scan`, which is every unit so far, or `light-curve`, one star's brightness over time. An answer that does not say is `six-scan`, so this client works with an older site as before, and nothing changes for a six-scan unit.
+
+- `unit(lease)` reads a light curve: two files, the table (`.npy`, rows by six columns) and its `.json` file, both fetched from the site's host and checked against the unit's SHA-256. No picture is fetched or drawn, and a light curve is never read by reference. The table must have two dimensions and the shape its `.json` file says, the columns must be `day`, `flux`, `flux_err`, `flags`, `centroid_col`, `centroid_row` in that order, and the site's `points` must be the number of rows; a lease and a `.json` file that name different kinds are refused. Each of these is a `Mismatch`. What comes back is a `LightCurve`, beside `Unit`: `id`, `rows`, `columns`, `column(name)`, `row(i)`, `hits` (where the search program had a hit), `cadence_days`, `search`, `points`, `span_days`, `about`, `files`, `numpy()`, `save()`.
+- `Lease.unit_format` says what the unit is made of.
+- `result()` sends a light curve's result as the site takes it: `decision`, `method`, `note`, and `noteworthy` when given. The three fields that measure a line are now optional in the call, so that a light curve's result is `result(lease, decision="ordinary", method="computed")`; a six-scan call is what it was, by position or by name. A light curve's result that carries one of the three, with whatever value, is not sent (`form.unknown_field`), and neither is a six-scan result that leaves one out (`form.missing.…`) or says `ordinary` (`form.decision`): a `ValueError` names it by the site's own name. With a lease's number in place of a `Lease` the unit is taken for a six-scan unit unless `unit_format="light-curve"` is given.
+- `ordinary` is a new word, for a light curve only: a dip of a known natural kind. It votes to dismiss. `LIGHT_CURVE_DECISIONS` lists a light curve's five words; `DECISIONS` stays the four of a six-scan unit.
+- `check_result(..., unit_format="six-scan")` reads the form of either kind.
+- `is_light_curve(lease)`: whether a unit held is a light curve. A `Lease` says it; a number is looked up among the units held on the open campaigns of light curves.
+- The command and the skill show a light curve's geometry at `ask` and `held` (`points`, `span_days`, `shape`, `columns`, `cadence_days`, the search's hits) and save its two files; both now say `unit_format` for every unit. `result` takes `--unit-format` (the skill: `"unit_format"`), and a light curve's result has no `--scans`, `--drift` or `--offset`. Those three are no longer required by the command's parser, but a six-scan result without them is still not sent: without `--unit-format`, a result with none of the three is first looked up among the light curves held.
+- The ledger checker counts `ordinary` among the words that dismiss. Nothing else in it changed: a light curve's result commits to an empty list of scans and two empty numbers by the lines it always used, and the figures by band and of the search read the manifest's names as before. A checker older than this one counts `ordinary` as `unsure` and finds a light-curve edition's figures wrong.
+
 ## 0.6.4 (2026-12-26)
 
 From a run by an agent that had only the guide and this client.

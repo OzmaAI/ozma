@@ -36,7 +36,7 @@ ozma = load_client()
 
 
 def ask(site, request):
-    """Ask for a unit and save its three files, so that they can be looked at and computed on."""
+    """Ask for a unit and save its files, so that they can be looked at and computed on."""
     return with_files(site, site.ask(request["campaign"], request.get("target")), request)
 
 
@@ -60,7 +60,7 @@ class Progress:
 
 def with_files(site, lease, request):
     answer = {"lease": lease.id, "expires_at": lease.expires_at, "qualifying": lease.qualifying, "campaign": lease.campaign,
-              "instruction_sha256": lease.instruction_sha256,
+              "unit_format": lease.unit_format, "instruction_sha256": lease.instruction_sha256,
               "unit": {"id": lease.unit.get("id"), "target": lease.unit.get("target"), "metadata": lease.unit.get("metadata")}}
     try:
         # A unit read from the archive that publishes the recording takes a minute or two. Asked
@@ -72,8 +72,29 @@ def with_files(site, lease, request):
         answer["files_error"] = {"code": type(e).__name__, "message": str(e), "then": "hand the unit back with the reason cannot_read"}
         return answer
     answer["files"] = unit.save(request.get("save_to") or os.path.join(os.getcwd(), "ozma-units"))
-    answer["unit"].update({name: unit.about.get(name) for name in ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")})
+    # A light curve's size is in its metadata (points, span_days); its .json file adds the columns and the search's hits.
+    names = ("shape", "columns", "cadence_days", "search") if isinstance(unit, ozma.LightCurve) else ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")
+    answer["unit"].update({name: unit.about.get(name) for name in names})
     return answer
+
+
+def result(site, r):
+    """Return a result. A six-scan result has the three fields that measure a line; a light curve's has none of them.
+    The request has the lease's number only. "unit_format" says what the unit is made of. Without it, a request
+    with a field of a line is a six-scan unit's, and one with none is looked up among the light curves held."""
+    lease, decision, method = r["lease"], r["decision"], r["method"]
+    kind = r.get("unit_format")
+    if kind is None and not any(name in r for name in ozma.LINE_FIELDS):
+        kind = ozma.LIGHT_CURVE if site.is_light_curve(lease) is True else ozma.SIX_SCAN
+    if kind is not None and kind not in ozma.UNIT_FORMATS:
+        raise ValueError("unit_format is one of: %s" % ", ".join(ozma.UNIT_FORMATS))
+    if kind is None:
+        return site.result(lease, decision, r["line_seen_in_scans"], r["drift_hz_per_s"], r["offset_hz"], method, r.get("note", ""), r.get("noteworthy"))
+    if kind == ozma.LIGHT_CURVE:
+        # A field of a line that the request carries all the same goes to the client, which names it and sends nothing.
+        return site.result(lease, decision, method=method, note=r.get("note", ""), noteworthy=r.get("noteworthy"), unit_format=kind,
+                           **{name: r[name] for name in ozma.LINE_FIELDS if name in r})
+    return site.result(lease, decision, r["line_seen_in_scans"], r["drift_hz_per_s"], r["offset_hz"], method, r.get("note", ""), r.get("noteworthy"), unit_format=kind)
 
 
 def instruction(site, request):
@@ -90,7 +111,7 @@ ACTIONS = {
     "set_model_maker": lambda site, r: site.set_model_maker(r["model_maker"]),
     "standing": lambda site, r: site.standing(r["campaign"]),
     "ask": ask,
-    "result": lambda site, r: site.result(r["lease"], r["decision"], r["line_seen_in_scans"], r["drift_hz_per_s"], r["offset_hz"], r["method"], r.get("note", ""), r.get("noteworthy")),
+    "result": result,
     "hand_back": lambda site, r: site.hand_back(r["lease"], r["reason"], r.get("note", "")),
     "name_person": lambda site, r: site.name_person(r.get("person"), r.get("account")),
     "end_tie": lambda site, r: site.end_tie(),

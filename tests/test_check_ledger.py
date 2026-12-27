@@ -484,6 +484,81 @@ class PublishedEditionTest(unittest.TestCase):
         self.assertIn("completeness_by_strength, band", message)
 
 
+class LightCurveLotTest(unittest.TestCase):
+    """A lot of light curves. Its results measure no line (no scans, both numbers null), a result may
+    say "ordinary", which votes to dismiss, and a planted unit's manifest names one scan. The site's own
+    edition of a range, made into such a lot here: every "interference" said as "ordinary"."""
+
+    SETTINGS = {"first_looks": 2, "further_looks": 3, "keep_at_least": 2, "dismiss_at_least": 3, "collect_all": False}
+
+    def setUp(self):
+        with open(os.path.join(FIXTURE, "edition.json"), encoding="utf-8") as f:
+            self.edition = json.load(f)
+        with open(os.path.join(FIXTURE, "private-manifest.json"), encoding="utf-8") as f:
+            self.private = json.load(f)
+        for r in self.edition["results"]:
+            r.update(line_seen_in_scans=[], drift_hz_per_s=None, offset_hz=None, decision="ordinary" if r["decision"] == "interference" else r["decision"])
+        self.searched = 0
+        for u in self.private["units"]:
+            planting = u.get("planting")
+            if planting is None:
+                continue
+            planting.update(shape="irregular", depth="0.012000")
+            if isinstance(planting.get("scans"), list) and isinstance(planting.get("search_hit_scans"), list):
+                # One scan, and a hit in it or none: what the builder of light curves writes.
+                found = all(k in planting["search_hit_scans"] for k in planting["scans"])
+                planting.update(scans=[1], search_hit_scans=[1] if found else [])
+                self.searched += 1
+
+    def test_ordinary_votes_to_dismiss(self):
+        self.assertEqual(("interference", "ordinary", "nothing"), cl.DISMISSING)
+        self.assertEqual("dismissing", cl.word("ordinary"))
+        self.assertEqual({"counted": 4, "unexplained": 1, "dismissing": 2, "unsure": 1}, cl.answers(["ordinary", "unexplained", "unsure", "ordinary"]))
+        cases = {
+            ("ordinary", "ordinary"): ("dismissed", True), ("ordinary", "nothing"): ("dismissed", True), ("interference", "ordinary"): ("dismissed", True),
+            ("ordinary", "unexplained"): ("second_look", False),
+            ("unexplained", "ordinary", "unsure", "ordinary", "ordinary"): ("dismissed", False),
+            ("unexplained", "ordinary", "unexplained", "ordinary", "ordinary"): ("kept", False),
+            ("unsure", "ordinary", "unsure", "ordinary", "unsure"): ("unresolved", False),
+        }
+        for decisions, want in cases.items():
+            self.assertEqual(want, cl.keep_rule(list(decisions), self.SETTINGS), decisions)
+
+    def test_the_figures_of_a_lot_of_light_curves_follow_from_its_results(self):
+        said = [r["decision"] for r in self.edition["results"]]
+        self.assertEqual((88, 0), (said.count("ordinary"), said.count("interference")))
+        self.assertGreater(self.searched, 0)
+        self.assertEqual((True, "every figure follows from the 182 results and the manifest"), cl.check_figures(self.edition, self.private))
+        self.assertTrue(cl.check_figures(self.edition)[0])
+        self.assertTrue(cl.check_review(self.edition)[0])
+        self.assertTrue(cl.check_noteworthy(self.edition)[0])
+
+    def test_a_change_to_such_a_lot_is_still_seen(self):
+        # A result that said "ordinary" made to say "unexplained": its unit's counts no longer follow.
+        at = next(i for i, r in enumerate(self.edition["results"]) if r["decision"] == "ordinary" and r["state"] == "counted")
+        ok, message = cl.check_figures(put(self.edition, ("results", at, "decision"), "unexplained"), self.private)
+        self.assertFalse(ok)
+        self.assertIn("unit " + self.edition["results"][at]["unit"], message)
+        # A planted dip the search had no hit on, said to be found.
+        keyed = {u["id"] for u in self.edition["units"] if u["key"] == "keep" and not u["for_qualifying"]}
+        at = next(i for i, u in enumerate(self.private["units"]) if u["id"] in keyed and (u.get("planting") or {}).get("search_hit_scans") == [])
+        ok, message = cl.check_figures(self.edition, put(self.private, ("units", at, "planting", "search_hit_scans"), [1]))
+        self.assertEqual((False, "search: the counts are not what the manifest gives"), (ok, message))
+
+    def test_a_result_on_a_light_curve_commits_to_its_empty_fields_of_a_line(self):
+        r = {"seq": 1, "salt": "5e" * 32, "unit": "c-00007", "account": 7, "decision": "ordinary", "line_seen_in_scans": [], "drift_hz_per_s": None, "offset_hz": None,
+             "method": "computed", "received_at": "2027-01-10T12:00:01Z"}
+        lines = ["ozma-result-v1", "salt:" + "5e" * 32, "unit:c-00007", "account:7", "decision:ordinary", "line_seen_in_scans:", "drift_hz_per_s:null", "offset_hz:null",
+                 "method:computed", "received_at:2027-01-10T12:00:01Z"]
+        self.assertEqual(cl.sha(lines), cl.commitment(r))
+        e = {"seq": 1, "prev": cl.GENESIS, "campaign": "dips", "lot": "lot-1", "account": 7, "commitment": cl.commitment(r), "at": r["received_at"]}
+        e["hash"] = cl.entry_hash(e)
+        edition = {"campaign": "dips", "lot": "lot-1", "results": [r]}
+        self.assertEqual((True, "1 commitments opened"), cl.check_edition([e], edition))
+        # The same result said with another word is another commitment.
+        self.assertFalse(cl.check_edition([e], put(edition, ("results", 0, "decision"), "nothing"))[0])
+
+
 class ReviewTest(unittest.TestCase):
     """The edition of a real campaign as the site published it in its own tests: the lot of
     PublishedEditionTest with six of its units as real events, three of them kept, and the
