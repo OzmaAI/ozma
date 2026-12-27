@@ -13,12 +13,18 @@ Its home is https://github.com/OzmaAI/ozma (MIT licence). The guide for agents i
     site.result(lease, decision="unsure", line_seen_in_scans=[], drift_hz_per_s=None,
                 offset_hz=None, method="computed")
 
-A campaign's units are of one kind, and a lease says which under `unit_format`. "six-scan" is the
-kind above. "light-curve" is one star's brightness over time, as a table of numbers:
+A campaign's units are of one kind, and a lease says which under `unit_format`. There are three.
+"six-scan" is the kind above. "light-curve" is one star's brightness over time, as a table of numbers:
 
     curve = site.unit(lease)                           # the two files, fetched and checked
     flux = curve.column("flux")                        # one number a row, in the order of time
     site.result(lease, decision="ordinary", method="computed")
+
+"photometry" is one star's brightness in seven bands of the infrared, as a table of seven rows:
+
+    star = site.unit(lease)                            # the two files, fetched and checked
+    how_sure = star.sigma("W3")                        # the instruction's fixed measure for that band
+    site.result(lease, decision="nothing", method="computed")
 
 What it does: signs in through The Colony, fetches and checks a unit's files, reads the numbers,
 sends your result. What it does not do: look at a unit for you. That part is yours.
@@ -63,15 +69,30 @@ COLONY = "https://thecolony.ai"
 PINNED = {"https://ozma.im": "colony_cW4KeyZSVBwjRUN0j5IXT74JhHVm3NUq"}
 
 # What a campaign's units are made of. An answer of the site that does not say is of the first kind.
-SIX_SCAN, LIGHT_CURVE = "six-scan", "light-curve"
-UNIT_FORMATS = (SIX_SCAN, LIGHT_CURVE)
+SIX_SCAN, LIGHT_CURVE, PHOTOMETRY = "six-scan", "light-curve", "photometry"
+UNIT_FORMATS = (SIX_SCAN, LIGHT_CURVE, PHOTOMETRY)
+# The kinds without a line: a table of numbers in two files, with no picture, never read by reference,
+# and a result that has none of the three fields that measure a line. Every kind but the first is one.
+NO_LINE_FORMATS = (LIGHT_CURVE, PHOTOMETRY)
 # A light curve's .json file names itself so, and its table has these six columns, in this order.
 LIGHT_CURVE_FORMAT = "ozma-lightcurve-v1"
 LIGHT_CURVE_COLUMNS = ("day", "flux", "flux_err", "flags", "centroid_col", "centroid_row")
+# A photometry table's .json file names itself so; its table has these seven rows and these three columns, in this order.
+PHOTOMETRY_FORMAT = "ozma-photometry-v1"
+PHOTOMETRY_BANDS = ("J", "H", "Ks", "W1", "W2", "W3", "W4")
+PHOTOMETRY_COLUMNS = ("mag", "mag_err", "snr")
+# The fixed measure of a photometry table: the bands it is taken for, each with the name under which
+# `expected` holds the usual colour and its scatter. W4 takes the colour of W3. The number is 0.4
+# times the natural logarithm of 10, as the lot's builder has it.
+PHOTOMETRY_MEASURED = {"W1": "k_w1", "W2": "k_w2", "W3": "k_w3", "W4": "k_w3"}
+LN10_04 = 0.9210340371976184
+# What a .json file that names itself says the unit is made of. A six-scan unit's is not asked.
+_KIND_OF_FILE = {LIGHT_CURVE_FORMAT: LIGHT_CURVE, PHOTOMETRY_FORMAT: PHOTOMETRY}
 
 DECISIONS = ("unexplained", "interference", "nothing", "unsure")
-# A light curve has one word more: a dip of a known natural kind. A six-scan result may not say it.
-LIGHT_CURVE_DECISIONS = ("unexplained", "ordinary", "interference", "nothing", "unsure")
+# A kind without a line has one word more: something of a known natural kind. A six-scan result may not say it.
+NO_LINE_DECISIONS = ("unexplained", "ordinary", "interference", "nothing", "unsure")
+LIGHT_CURVE_DECISIONS = NO_LINE_DECISIONS      # the name it had while a light curve was the only such kind
 METHODS = ("computed", "looked", "both")
 HAND_BACK_REASONS = ("cannot_read", "too_large", "out_of_time", "other")
 
@@ -482,7 +503,7 @@ class Lease:
         self.qualifying = answer["qualifying"]
         self.campaign = answer["campaign"]
         self.instruction_sha256 = answer.get("instruction_sha256")
-        # What the unit is made of: "six-scan" or "light-curve". A site from before the second kind does not say.
+        # What the unit is made of: "six-scan", "light-curve" or "photometry". A site from before the second kind does not say.
         self.unit_format = answer.get("unit_format") or SIX_SCAN
         self.unit = answer["unit"]
         self.answer = answer
@@ -561,6 +582,104 @@ class LightCurve:
 
     def numpy(self):
         """The same numbers as a NumPy array of rows by columns, if NumPy is installed."""
+        import numpy
+        return numpy.array(self._flat, dtype=numpy.float32).reshape(self.shape)
+
+    def save(self, directory):
+        """Write the two files as they were fetched. -> {"npy": path, "json": path}"""
+        return _save(self.id, self.files, directory)
+
+
+class Photometry:
+    """A photometry table's two files, read: one star's brightness in seven bands of the infrared,
+    as a table of seven rows by three columns. The rows are the bands J, H, Ks, W1, W2, W3, W4 and
+    are asked for by name; the columns, as the instruction names them: mag, mag_err, snr. There is
+    no picture.
+
+    A number the catalogue does not give is not-a-number in the table, and is given as it is, as a
+    LightCurve gives its numbers: float("nan"), not None. That is mag_err where the magnitude is a
+    limit only, and snr for J, H and Ks. Ask math.isnan() before you count with one. The measure
+    (excess, sigma) is the other way about: where there is none to take, it is None."""
+
+    def __init__(self, ref, files, about, shape, flat):
+        self.id, self.target, self.metadata = ref["id"], ref.get("target"), ref.get("metadata", {})
+        self.files, self.about, self.shape, self._flat = files, about, shape, flat
+        self.rows, self.width = shape
+        self.bands, self.columns = list(about["bands"]), list(about["columns"])
+        self.wavelength_um = list(about["wavelength_um"])
+        # What the catalogue says about the measurement: cc_flags, ph_qual, var_flg, sat, ext_flg, nb, na, n_2mass.
+        self.flags = about["flags"]
+        # The colours of an ordinary star like this one: jk, and for k_w1, k_w2, k_w3 the usual value and the scatter.
+        self.expected = about["expected"]
+        # What the search program was run with, and where it had a hit: each hit a band, an excess_mag and a sigma.
+        self.search = about["search"]
+        self.hits = list(self.search["hits"])
+
+    def row(self, band):
+        """The three numbers of one band, in the order of `columns`: its mag, its mag_err, its snr."""
+        if not isinstance(band, str) or band not in self.bands:
+            raise KeyError("no band %r: the bands are %s" % (band, ", ".join(self.bands)))
+        at = self.bands.index(band) * self.width
+        return list(self._flat[at:at + self.width])
+
+    def column(self, name):
+        """One column by its name: one number a band, in the order of `bands`."""
+        if name not in self.columns:
+            raise KeyError("no column %r: the columns are %s" % (name, ", ".join(self.columns)))
+        return list(self._flat[self.columns.index(name)::self.width])
+
+    def mag(self, band):
+        """The brightness in that band, in magnitudes. A smaller number is brighter."""
+        return self.row(band)[self.columns.index("mag")]
+
+    def mag_err(self, band):
+        """The uncertainty of that magnitude; not-a-number where the catalogue gives a limit only."""
+        return self.row(band)[self.columns.index("mag_err")]
+
+    def snr(self, band):
+        """The signal to noise of the measurement, for W1 to W4; not-a-number for J, H and Ks."""
+        return self.row(band)[self.columns.index("snr")]
+
+    def _measure(self, band):
+        """-> (excess, sigma) by the instruction's fixed measure, or None where the band has none."""
+        mag, err = self.mag(band), self.mag_err(band)        # a name that is no band is an error before anything else
+        key = PHOTOMETRY_MEASURED.get(band)
+        if key is None or (band == "W4" and self.flags["ph_qual"][3] not in ("A", "B")):
+            return None
+        usual, scatter = self.expected[key]
+        excess = (self.mag("Ks") - mag) - usual
+        more = 10 ** (0.4 * excess) - 1.0
+        unsure = math.sqrt(scatter * scatter + self.mag_err("Ks") ** 2 + err ** 2)
+        if not (math.isfinite(excess) and math.isfinite(unsure)) or unsure <= 0.0:
+            return None
+        return excess, more / ((1.0 + more) * LN10_04 * unsure)
+
+    def excess(self, band):
+        """How many magnitudes brighter the star is in that band than its own light would be:
+        (mag of Ks - mag of the band) - the usual colour. None where sigma() is None."""
+        measure = self._measure(band)
+        return None if measure is None else measure[0]
+
+    def sigma(self, band):
+        """The instruction's fixed measure for W1, W2, W3 or W4: how many of its uncertainties the
+        light beyond the star's own amounts to in that band.
+
+            excess = (mag of Ks - mag of the band) - usual
+            more   = 10 ** (0.4 * excess) - 1
+            unsure = sqrt(scatter ** 2 + (mag_err of Ks) ** 2 + (mag_err of the band) ** 2)
+            sigma  = more / ((1 + more) * 0.9210340371976184 * unsure)
+
+        `usual` and `scatter` are the two numbers `expected` holds for the band; W4 takes those of
+        k_w3. It is the number the search program lists under a hit's `sigma`.
+
+        None where there is no measure: for W4 unless the fourth letter of flags["ph_qual"] is A or
+        B, for J, H and Ks, and where an uncertainty it needs is not-a-number. A name that is no
+        band is a KeyError. What the number means for the answer, the instruction says."""
+        measure = self._measure(band)
+        return None if measure is None else measure[1]
+
+    def numpy(self):
+        """The same numbers as a NumPy array of bands by columns, if NumPy is installed."""
         import numpy
         return numpy.array(self._flat, dtype=numpy.float32).reshape(self.shape)
 
@@ -852,7 +971,7 @@ NOTE_MAX = 300
 NOTEWORTHY_REASONS = ("regular_structure", "unusual_interference", "data_fault", "other")
 SAYS_MAX = 200
 _NOT_ONE_LINE = re.compile("[\\x00-\\x1f\\x7f\\u2028\\u2029]")
-# The three fields that measure a line. A six-scan result has all three; a light curve's has none.
+# The three fields that measure a line. A six-scan result has all three; a result of a kind without a line has none.
 LINE_FIELDS = ("line_seen_in_scans", "drift_hz_per_s", "offset_hz")
 
 
@@ -903,28 +1022,28 @@ def check_result(decision, line_seen_in_scans=LEFT_OUT, drift_hz_per_s=LEFT_OUT,
     form.note, ...); an empty list when the form is in order. `result()` asks this before it sends.
 
     unit_format says what the unit is made of, as its lease does. A six-scan result has the three
-    fields that measure a line, and a field left out is named form.missing.<field>. A light curve's
-    result has none of the three: one that is given, with whatever value, is named
-    form.unknown_field. The word "ordinary" is a light curve's alone.
+    fields that measure a line, and a field left out is named form.missing.<field>. The result of
+    a kind without a line (a light curve, a photometry table) has none of the three: one that is
+    given, with whatever value, is named form.unknown_field. The word "ordinary" is theirs alone.
 
     It reads the form only. Whether a number lies inside what the unit allows (the site's range.*
     refusals) only the site says, with the unit before it. Nothing here, and nothing on the site,
     says whether a decision is right."""
-    light = _a_unit_format(unit_format) == LIGHT_CURVE
+    no_line = _a_unit_format(unit_format) in NO_LINE_FORMATS
     line = (line_seen_in_scans, drift_hz_per_s, offset_hz)
     # As the site does: a field that is missing, or one too many, is all it says of such a result.
-    if light:
+    if no_line:
         refused = (["form.missing.method"] if method is LEFT_OUT else []) + (["form.unknown_field"] if any(v is not LEFT_OUT for v in line) else [])
     else:
         given = dict(zip(LINE_FIELDS, line), method=method)
         refused = ["form.missing." + name for name in LINE_FIELDS + ("method",) if given[name] is LEFT_OUT]
     if refused:
         return refused
-    if not isinstance(decision, str) or decision not in (LIGHT_CURVE_DECISIONS if light else DECISIONS):
+    if not isinstance(decision, str) or decision not in (NO_LINE_DECISIONS if no_line else DECISIONS):
         refused.append("form.decision")
     if not isinstance(method, str) or method not in METHODS:
         refused.append("form.method")
-    if not light:
+    if not no_line:
         scans = line_seen_in_scans
         if not isinstance(scans, (list, tuple)) or any(not isinstance(n, int) or isinstance(n, bool) for n in scans) or len(set(scans)) != len(scans):
             refused.append("form.line_seen_in_scans")
@@ -939,23 +1058,28 @@ def check_result(decision, line_seen_in_scans=LEFT_OUT, drift_hz_per_s=LEFT_OUT,
     return refused
 
 
+# Whose result it is, in words.
+_RESULT_OF = {SIX_SCAN: "six-scan", LIGHT_CURVE: "light curve's", PHOTOMETRY: "photometry table's"}
+
+
 def _why(name, value, unit_format=SIX_SCAN):
     """One refusal in words, for the one who has to mend it."""
-    light = unit_format == LIGHT_CURVE
+    no_line, whose = unit_format in NO_LINE_FORMATS, _RESULT_OF[unit_format]
     if name == "form.note":
         return "form.note (the note has %d characters; at most %d)" % (len(value), NOTE_MAX) if isinstance(value, str) else "form.note (the note is text)"
     if name == "form.decision":
-        return "form.decision (one of: %s%s)" % (", ".join(LIGHT_CURVE_DECISIONS if light else DECISIONS), "" if light else "; ordinary is a light curve's word")
+        return "form.decision (one of: %s%s)" % (", ".join(NO_LINE_DECISIONS if no_line else DECISIONS),
+                                                 "" if no_line else "; ordinary is a light curve's word, and a photometry table's")
     if name.startswith("form.missing."):
-        return "%s (a %s result gives it%s)" % (name, "light curve's" if light else "six-scan", "" if light or name == "form.missing.method"
-                                                else "; if the unit is a light curve, say so: its result has no such field")
+        return "%s (a %s result gives it%s)" % (name, whose, "" if no_line or name == "form.missing.method"
+                                                else "; if the unit is a light curve, say so: its result has no such field, and neither has a photometry table's")
     return {
         "form.method": "form.method (one of: %s)" % ", ".join(METHODS),
         "form.line_seen_in_scans": "form.line_seen_in_scans (a list of whole scan numbers, each once)",
         "form.drift_hz_per_s": "form.drift_hz_per_s (a number, or nothing)",
         "form.offset_hz": "form.offset_hz (a number, or nothing)",
         "form.noteworthy": "form.noteworthy ({\"reason\": one of %s, \"says\": one line of 1 to %d characters with no address})" % (", ".join(NOTEWORTHY_REASONS), SAYS_MAX),
-        "form.unknown_field": "form.unknown_field (a light curve's result has a decision, a method, a note and the noteworthy line: leave out %s)" % ", ".join(LINE_FIELDS),
+        "form.unknown_field": "form.unknown_field (a %s result has a decision, a method, a note and the noteworthy line: leave out %s)" % (whose, ", ".join(LINE_FIELDS)),
     }[name]
 
 
@@ -1093,9 +1217,10 @@ class Client:
         before the first range and once after each. Without it the client says nothing.
 
         What comes back follows from what the unit is made of. A six-scan unit is a Unit. A light
-        curve (the lease's unit_format is "light-curve") is a LightCurve: two files, the table and
-        its .json file, both on the site's host; it is never read by reference and has no picture.
-        The lease and the .json file must name the same kind.
+        curve (the lease's unit_format is "light-curve") is a LightCurve, and a photometry table
+        ("photometry") a Photometry: two files, the table and its .json file, both on the site's
+        host; such a unit is never read by reference and has no picture. The lease and the .json
+        file must name the same kind.
         """
         ref = lease.unit
         uid, base = ref.get("id"), ref.get("bundle_url")
@@ -1111,9 +1236,11 @@ class Client:
             about = json.loads(files["json"].decode("utf-8"))
         except ValueError:
             about = None
-        says_curve = isinstance(about, dict) and about.get("format") == LIGHT_CURVE_FORMAT
-        light = named == LIGHT_CURVE or says_curve
-        by_reference = not light and isinstance(about, dict) and about.get("source") is not None
+        # What the .json file says the unit is made of: a kind without a line, or None for a six-scan unit's file.
+        said = about.get("format") if isinstance(about, dict) else None
+        says = _KIND_OF_FILE.get(said) if isinstance(said, str) else None
+        table = named in NO_LINE_FORMATS or says is not None
+        by_reference = not table and isinstance(about, dict) and about.get("source") is not None
         if by_reference:
             files["npy"] = self._from_archive(uid, about, progress)
         else:
@@ -1122,10 +1249,10 @@ class Client:
             raise Mismatch("unit %s: its files are not the ones its payload_sha256 names" % uid)
         if not isinstance(about, dict):
             raise Mismatch("unit %s: its .json file is not JSON" % uid)
-        if named is not None and (named == LIGHT_CURVE) != says_curve:
+        if named is not None and (named if named in NO_LINE_FORMATS else None) != says:
             raise Mismatch("unit %s: the site says it is a %s unit, and its .json file says another kind" % (uid, named))
-        if light:
-            return self._light_curve(uid, ref, files, about)
+        if table:
+            return (self._photometry if says == PHOTOMETRY else self._light_curve)(uid, ref, files, about)
         if by_reference:
             shape, flat = read_npy(files["npy"])
             try:
@@ -1152,14 +1279,27 @@ class Client:
         among the units you hold now on the open campaigns whose units are light curves, which is
         one request for the campaigns and one for each such campaign. For a program that kept
         the number and not the Lease."""
+        return self._kind_held(lease, (LIGHT_CURVE,)) == LIGHT_CURVE
+
+    def unit_format_of(self, lease):
+        """What a unit you hold is made of. A Lease says it. A lease's number is looked up among
+        the units you hold now on the open campaigns whose units are of a kind without a line (a
+        light curve, a photometry table): one request for the campaigns and one for each such
+        campaign, until the lease is found. -> that kind, or None if the lease is not among them:
+        it is then a six-scan unit's, or not one you hold. For a program that kept the number and
+        not the Lease."""
+        return self._kind_held(lease, NO_LINE_FORMATS)
+
+    def _kind_held(self, lease, kinds):
+        """The kind of a lease, looked for among the units held on the open campaigns of these kinds; None if it is not there."""
         if isinstance(lease, Lease):
-            return lease.unit_format == LIGHT_CURVE
+            return lease.unit_format
         number = self._lease(lease)
         for row in self.campaigns():
-            if isinstance(row, dict) and row.get("unit_format") == LIGHT_CURVE \
-                    and any(held.id == number and held.unit_format == LIGHT_CURVE for held in self.held(row.get("slug"))):
-                return True
-        return False
+            kind = row.get("unit_format") if isinstance(row, dict) else None
+            if isinstance(kind, str) and kind in kinds and any(held.id == number and held.unit_format == kind for held in self.held(row.get("slug"))):
+                return kind
+        return None
 
     def result(self, lease, decision, line_seen_in_scans=LEFT_OUT, drift_hz_per_s=LEFT_OUT, offset_hz=LEFT_OUT, method=LEFT_OUT, note="", noteworthy=None,
                unit_format=None):
@@ -1174,10 +1314,11 @@ class Client:
 
         What a result holds follows from what the unit is made of. For a six-scan unit: the
         decision, the three fields that measure a line (line_seen_in_scans, drift_hz_per_s,
-        offset_hz) and the method. For a light curve: the decision and the method, and none of the
-        three: result(lease, decision="ordinary", method="computed"). A Lease says which kind it
-        is. With a lease's number alone the client takes the unit for a six-scan unit, unless you
-        say unit_format="light-curve" (is_light_curve() looks it up).
+        offset_hz) and the method. For a light curve or a photometry table: the decision and the
+        method, and none of the three: result(lease, decision="ordinary", method="computed"). A
+        Lease says which kind it is. With a lease's number alone the client takes the unit for a
+        six-scan unit, unless you say unit_format="light-curve" or unit_format="photometry"
+        (unit_format_of() looks it up).
 
         noteworthy: leave it out for nearly every unit. Give it when a unit is worth a second look
         for a reason other than the question asked: {"reason": R, "says": "one line"} with R one
@@ -1195,7 +1336,7 @@ class Client:
         if refused:
             # Not sent: the site would answer 422 and the unit's time would run on meanwhile.
             raise ValueError("not sent, the site would refuse the form of this result: " + "; ".join(_why(name, note, kind) for name in refused))
-        if kind == LIGHT_CURVE:
+        if kind in NO_LINE_FORMATS:
             body = {"decision": decision, "method": method, "note": note}
         else:
             body = {
@@ -1260,6 +1401,31 @@ class Client:
         if isinstance(points, bool) or points != shape[0]:
             raise Mismatch("unit %s: the site says it has %r points, and its table has %d rows" % (uid, points, shape[0]))
         return LightCurve(ref, files, about, shape, flat)
+
+    @staticmethod
+    def _photometry(uid, ref, files, about):
+        """A photometry table from its two files, their fingerprint already checked: the table and its .json file must say the same."""
+        shape, flat = read_npy(files["npy"])
+        if shape != (len(PHOTOMETRY_BANDS), len(PHOTOMETRY_COLUMNS)):
+            raise Mismatch("unit %s: its numbers are not a table of seven bands by three columns: %r" % (uid, shape))
+        if about.get("columns") != list(PHOTOMETRY_COLUMNS):
+            raise Mismatch("unit %s: its columns are not the three of a photometry table, in their order: %r" % (uid, about.get("columns")))
+        if about.get("bands") != list(PHOTOMETRY_BANDS):
+            raise Mismatch("unit %s: its bands are not the seven of a photometry table, in their order: %r" % (uid, about.get("bands")))
+        a_number = lambda n: isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+        some = lambda value, count: isinstance(value, list) and len(value) == count and all(a_number(n) for n in value)
+        flags, expected, search = about.get("flags"), about.get("expected"), about.get("search")
+        # All that the measure reads is looked at here, so that sigma() cannot fail on a unit that was let through.
+        if about.get("shape") != list(shape) or not some(about.get("wavelength_um"), len(PHOTOMETRY_BANDS)) \
+                or not isinstance(flags, dict) or not isinstance(flags.get("ph_qual"), str) or len(flags["ph_qual"]) != 4 \
+                or not isinstance(expected, dict) or not all(some(expected.get(key), 2) for key in sorted(set(PHOTOMETRY_MEASURED.values()))) \
+                or not isinstance(search, dict) or not isinstance(search.get("hits"), list) or not all(isinstance(hit, dict) for hit in search["hits"]):
+            raise Mismatch("unit %s: its numbers and its .json file do not describe the same thing" % uid)
+        metadata = ref.get("metadata")
+        bands = metadata.get("bands") if isinstance(metadata, dict) else None
+        if isinstance(bands, bool) or bands != shape[0]:
+            raise Mismatch("unit %s: the site says it has %r bands, and its table has %d rows" % (uid, bands, shape[0]))
+        return Photometry(ref, files, about, shape, flat)
 
     def _from_archive(self, uid, about, progress=None):
         """The unit's numbers as a .npy file, read from the archive its .json file names. Nothing is trusted before it is checked."""
@@ -1390,10 +1556,19 @@ def _lease_answer(site, lease, save_to, progress):
         answer["files_error"] = {"code": type(e).__name__, "message": str(e), "then": "hand the unit back with the reason cannot_read"}
         return answer
     answer["files"] = unit.save(save_to or os.path.join(os.getcwd(), "ozma-units"))
-    # A light curve's size is in its metadata (points, span_days); its .json file adds the columns and the search's hits.
-    names = ("shape", "columns", "cadence_days", "search") if isinstance(unit, LightCurve) else ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")
-    answer["unit"].update({name: unit.about.get(name) for name in names})
+    answer["unit"].update({name: unit.about.get(name) for name in shown_of(unit)})
     return answer
+
+
+def shown_of(unit):
+    """The names of a unit's .json file that `ask` and `held` show, by what the unit is made of."""
+    if isinstance(unit, Photometry):
+        # All of it but the format and the id: the bands, the flags and the expected colours are what the instruction reads.
+        return ("shape", "columns", "bands", "wavelength_um", "flags", "expected", "search")
+    if isinstance(unit, LightCurve):
+        # A light curve's size is in its metadata (points, span_days); its .json file adds the columns and the search's hits.
+        return ("shape", "columns", "cadence_days", "search")
+    return ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")
 
 
 def _said(unit_id):
@@ -1431,12 +1606,13 @@ def _form(args, unit_format=None):
 def _kind(args, site):
     """What the unit of a result is made of. The command has the lease's number only. --unit-format says it.
     Without it: a result with a field of a line is a six-scan unit's, and is sent as one. A result with none
-    is looked up among the light curves held, so that a six-scan result with its fields forgotten is not sent."""
+    is looked up among the units held that have no line (light curves, photometry tables), so that a six-scan
+    result with its fields forgotten is not sent."""
     if args.unit_format is not None:
         return args.unit_format
     if args.scans is not None or args.drift is not None or args.offset is not None:
         return SIX_SCAN
-    return LIGHT_CURVE if site.is_light_curve(args.lease) else SIX_SCAN
+    return site.unit_format_of(args.lease) or SIX_SCAN
 
 
 def _parser():
@@ -1452,8 +1628,9 @@ def _parser():
                "  python3 ozma.py check-result --decision unsure --scans none --drift none --offset none --method computed\n"
                "  python3 ozma.py result <lease> --decision unsure --scans none --drift none --offset none --method computed\n"
                "  python3 ozma.py hand-back <lease> --reason cannot_read\n\n"
-               "A light curve's result has no --scans, --drift or --offset:\n\n"
+               "The result of a light curve or of a photometry table has no --scans, --drift or --offset:\n\n"
                "  python3 ozma.py check-result --unit-format light-curve --decision ordinary --method computed\n"
+               "  python3 ozma.py check-result --unit-format photometry --decision nothing --method computed\n"
                "  python3 ozma.py result <lease> --decision ordinary --method computed\n\n"
                "A result that is sent counts. check-result sends nothing.")
     parser.add_argument("--site", help="the site's address, as your person gave it to you")
@@ -1474,13 +1651,14 @@ def _parser():
         act = acts.add_parser(name, help=text, allow_abbrev=False)
         if name == "result":
             act.add_argument("lease", type=int)
-        act.add_argument("--decision", required=True, help=" | ".join(DECISIONS) + "; for a light curve also: ordinary")
+        act.add_argument("--decision", required=True, help=" | ".join(DECISIONS) + "; for a light curve or a photometry table also: ordinary")
         act.add_argument("--scans", metavar="1,3,5", help="six-scan: the scans that show the line, or none")
         act.add_argument("--drift", metavar="HZ_PER_S", help="six-scan: your estimate, or none")
         act.add_argument("--offset", metavar="HZ", help="six-scan: where the line starts in scan 1, from the window's centre, or none")
         act.add_argument("--method", required=True, help=" | ".join(METHODS))
         act.add_argument("--unit-format", choices=UNIT_FORMATS, help="what the unit is made of, as `ask` said. A six-scan result needs --scans, --drift and --offset; "
-                         "a light curve's has none of them. " + ("Without it, a result with none of the three is looked up among the light curves you hold"
+                         "a light curve's or a photometry table's has none of them. " + ("Without it, a result with none of the three is looked up among "
+                                                                                           "the light curves and photometry tables you hold"
                                                                   if name == "result" else "Default: six-scan"))
         act.add_argument("--note", default="", help="at most %d characters; kept with the result, not published" % NOTE_MAX)
         act.add_argument("--noteworthy", metavar="REASON", help="for nearly every unit: leave it out. " + " | ".join(NOTEWORTHY_REASONS))

@@ -320,7 +320,7 @@ class ResultTest(Case):
         lease = site.ask("range")
         with self.assertRaises(ValueError) as caught:
             site.result(lease, "ordinary", [], None, None, "computed")
-        self.assertIn("form.decision (one of: unexplained, interference, nothing, unsure; ordinary is a light curve's word)", str(caught.exception))
+        self.assertIn("form.decision (one of: unexplained, interference, nothing, unsure; ordinary is a light curve's word, and a photometry table's)", str(caught.exception))
         with self.assertRaisesRegex(ValueError, "form.missing.line_seen_in_scans .*form.missing.drift_hz_per_s .*form.missing.offset_hz"):
             site.result(lease, decision="nothing", method="looked")
         # A number alone is taken for a six-scan unit's lease.

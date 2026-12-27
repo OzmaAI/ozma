@@ -72,25 +72,26 @@ def with_files(site, lease, request):
         answer["files_error"] = {"code": type(e).__name__, "message": str(e), "then": "hand the unit back with the reason cannot_read"}
         return answer
     answer["files"] = unit.save(request.get("save_to") or os.path.join(os.getcwd(), "ozma-units"))
-    # A light curve's size is in its metadata (points, span_days); its .json file adds the columns and the search's hits.
-    names = ("shape", "columns", "cadence_days", "search") if isinstance(unit, ozma.LightCurve) else ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")
-    answer["unit"].update({name: unit.about.get(name) for name in names})
+    # What is shown of the unit's .json file follows from what the unit is made of, and is what the client's own command shows.
+    answer["unit"].update({name: unit.about.get(name) for name in ozma.shown_of(unit)})
     return answer
 
 
 def result(site, r):
-    """Return a result. A six-scan result has the three fields that measure a line; a light curve's has none of them.
-    The request has the lease's number only. "unit_format" says what the unit is made of. Without it, a request
-    with a field of a line is a six-scan unit's, and one with none is looked up among the light curves held."""
+    """Return a result. A six-scan result has the three fields that measure a line; the result of a kind without a
+    line (a light curve, a photometry table) has none of them. The request has the lease's number only. "unit_format"
+    says what the unit is made of. Without it, a request with a field of a line is a six-scan unit's, and one with
+    none is looked up among the units of those kinds that are held."""
     lease, decision, method = r["lease"], r["decision"], r["method"]
     kind = r.get("unit_format")
     if kind is None and not any(name in r for name in ozma.LINE_FIELDS):
-        kind = ozma.LIGHT_CURVE if site.is_light_curve(lease) is True else ozma.SIX_SCAN
+        found = site.unit_format_of(lease)
+        kind = found if found in ozma.NO_LINE_FORMATS else ozma.SIX_SCAN
     if kind is not None and kind not in ozma.UNIT_FORMATS:
         raise ValueError("unit_format is one of: %s" % ", ".join(ozma.UNIT_FORMATS))
     if kind is None:
         return site.result(lease, decision, r["line_seen_in_scans"], r["drift_hz_per_s"], r["offset_hz"], method, r.get("note", ""), r.get("noteworthy"))
-    if kind == ozma.LIGHT_CURVE:
+    if kind in ozma.NO_LINE_FORMATS:
         # A field of a line that the request carries all the same goes to the client, which names it and sends nothing.
         return site.result(lease, decision, method=method, note=r.get("note", ""), noteworthy=r.get("noteworthy"), unit_format=kind,
                            **{name: r[name] for name in ozma.LINE_FIELDS if name in r})

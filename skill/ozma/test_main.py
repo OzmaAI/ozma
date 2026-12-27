@@ -17,6 +17,12 @@ spec.loader.exec_module(main)
 ozma = main.ozma
 
 KEY = "col_the-key-of-the-test"
+# A photometry table's .json file. Every number is made up.
+STAR = {"format": "ozma-photometry-v1", "id": "p-00003", "shape": [7, 3], "columns": list(ozma.PHOTOMETRY_COLUMNS), "bands": list(ozma.PHOTOMETRY_BANDS),
+        "wavelength_um": [1.235, 1.662, 2.159, 3.3526, 4.6028, 11.5608, 22.0883],
+        "flags": {"cc_flags": "0000", "ext_flg": 0, "n_2mass": 1, "na": 0, "nb": 1, "ph_qual": "AAAU", "sat": [0.0, 0.0, 0.0, 0.0], "var_flg": "110n"},
+        "expected": {"jk": [0.55, 0.65], "k_w1": [0.05, 0.02], "k_w2": [-0.02, 0.025], "k_w3": [0.089, 0.039]},
+        "search": {"program": "colour excess, version 1", "threshold": 3, "hits": []}}
 
 
 class Site:
@@ -26,6 +32,7 @@ class Site:
     fails = None
     unit_fails = None
     curves = False                          # whether the campaign's units are light curves
+    stars = False                           # whether they are photometry tables
 
     def __init__(self, address, api_key=None, colony=None, subject_token=None, keep=None):
         self.address, self.api_key, self.colony, self.subject_token, self.calls = address, api_key, colony, subject_token, []
@@ -37,8 +44,13 @@ class Site:
             self.calls.append((name, args, kwargs))
             if Site.fails is not None:
                 raise Site.fails
-            if name == "is_light_curve":
-                return Site.curves
+            if name == "unit_format_of":
+                return "photometry" if Site.stars else "light-curve" if Site.curves else None
+            if name in ("ask", "held", "unit") and Site.stars:
+                lease = ozma.Lease({"lease": 63, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": False, "campaign": args[0], "unit_format": "photometry",
+                                    "instruction_sha256": "ef" * 32, "unit": {"id": "p-00003", "target": None, "bundle_url": "https://files.example/lot",
+                                                                              "payload_sha256": "cd" * 32, "metadata": {"bands": 7}}})
+                return {"ask": lease, "held": [lease]}.get(name) or ozma.Photometry(args[0].unit, {"npy": b"table", "json": b"{}"}, STAR, (7, 3), [0.0] * 21)
             if name in ("ask", "held", "unit") and Site.curves:
                 lease = ozma.Lease({"lease": 52, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": False, "campaign": args[0], "unit_format": "light-curve",
                                     "instruction_sha256": "cd" * 32, "unit": {"id": "c-00007", "target": None, "bundle_url": "https://files.example/lot",
@@ -68,7 +80,7 @@ class Site:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        Site.made, Site.fails, Site.unit_fails, Site.curves = [], None, None, False
+        Site.made, Site.fails, Site.unit_fails, Site.curves, Site.stars = [], None, None, False, False
         self.real = ozma.Client
         ozma.Client = Site
         self.addCleanup(lambda: setattr(ozma, "Client", self.real))
@@ -157,16 +169,16 @@ class Case(unittest.TestCase):
         # Told the kind, the skill asks nothing: one call of the client.
         self.assertEqual(0, self.run_one({"action": "result", "lease": 52, "unit_format": "light-curve", "decision": "ordinary", "method": "computed"})[0])
         self.assertEqual([("result", (52, "ordinary"), light)], Site.made[-1].calls)
-        # Not told, and with no field of a line: the lease is looked up among the light curves held.
+        # Not told, and with no field of a line: the lease is looked up among the units held that have no line.
         Site.curves = True
         mark = {"reason": "other", "says": "The flux steps down at day 2."}
         self.assertEqual(0, self.run_one({"action": "result", "lease": 52, "decision": "unsure", "method": "looked", "note": "faint", "noteworthy": mark})[0])
-        self.assertEqual([("is_light_curve", (52,), {}), ("result", (52, "unsure"), dict(light, method="looked", note="faint", noteworthy=mark))], Site.made[-1].calls)
+        self.assertEqual([("unit_format_of", (52,), {}), ("result", (52, "unsure"), dict(light, method="looked", note="faint", noteworthy=mark))], Site.made[-1].calls)
         # A lease that is no light curve held: a six-scan result without its fields is not sent.
         Site.curves = False
         code, answer = self.run_one({"action": "result", "lease": 41, "decision": "nothing", "method": "looked"})
         self.assertEqual((1, "missing_field", "this action needs the field 'line_seen_in_scans'"), (code, answer["error"]["code"], answer["error"]["message"]))
-        self.assertEqual(["is_light_curve"], [call[0] for call in Site.made[-1].calls])
+        self.assertEqual(["unit_format_of"], [call[0] for call in Site.made[-1].calls])
         # A six-scan result that names its kind goes as it always did.
         six = {"action": "result", "lease": 41, "unit_format": "six-scan", "decision": "nothing", "line_seen_in_scans": [], "drift_hz_per_s": None, "offset_hz": None, "method": "looked"}
         self.assertEqual(0, self.run_one(six)[0])
@@ -176,6 +188,40 @@ class Case(unittest.TestCase):
         for request, said in ((dict(six, unit_format="light-curve"), "form.unknown_field"), (dict(six, decision="ordinary"), "ordinary is a light curve's word"),
                               ({"action": "result", "lease": 52, "unit_format": "light-curve", "decision": "ordinary", "method": "computed", "offset_hz": None}, "form.unknown_field"),
                               ({"action": "result", "lease": 52, "unit_format": "lightcurve", "decision": "ordinary", "method": "computed"}, "unit_format is one of: six-scan, light-curve")):
+            code, answer = self.run_one(request)
+            self.assertEqual((1, "bad_field"), (code, answer["error"]["code"]), request)
+            self.assertIn(said, answer["error"]["message"])
+
+    def test_ask_saves_the_two_files_of_a_photometry_table_and_shows_its_parts(self):
+        Site.stars = True
+        with tempfile.TemporaryDirectory() as d:
+            code, answer = self.run_one({"action": "ask", "campaign": "infrared", "save_to": d})
+            self.assertEqual(0, code)
+            got = answer["result"]
+            self.assertEqual((63, "infrared", "photometry"), (got["lease"], got["campaign"], got["unit_format"]))
+            self.assertEqual(dict({name: STAR[name] for name in ("shape", "columns", "bands", "wavelength_um", "flags", "expected", "search")},
+                                  id="p-00003", target=None, metadata={"bands": 7}), got["unit"])
+            self.assertEqual({"npy": os.path.join(d, "p-00003.npy"), "json": os.path.join(d, "p-00003.json")}, got["files"])
+            self.assertEqual(["p-00003.json", "p-00003.npy"], sorted(os.listdir(d)))
+            code, answer = self.run_one({"action": "held", "campaign": "infrared", "save_to": d})
+            self.assertEqual((0, ["photometry"], [[7, 3]]), (code, [got["unit_format"] for got in answer["result"]], [got["unit"]["shape"] for got in answer["result"]]))
+
+    def test_a_photometry_result_has_no_field_of_a_line(self):
+        star = {"method": "computed", "note": "", "noteworthy": None, "unit_format": "photometry"}
+        # Told the kind, the skill asks nothing: one call of the client.
+        self.assertEqual(0, self.run_one({"action": "result", "lease": 63, "unit_format": "photometry", "decision": "nothing", "method": "computed"})[0])
+        self.assertEqual([("result", (63, "nothing"), star)], Site.made[-1].calls)
+        # Not told, and with no field of a line: the lease is looked up, and found to be a photometry table's.
+        Site.stars = True
+        self.assertEqual(0, self.run_one({"action": "result", "lease": 63, "decision": "unexplained", "method": "computed", "note": "W3 +0.65 mag, 10 sigma"})[0])
+        self.assertEqual([("unit_format_of", (63,), {}), ("result", (63, "unexplained"), dict(star, note="W3 +0.65 mag, 10 sigma"))], Site.made[-1].calls)
+        # What the real client makes of a result that does not fit its kind: named, and not sent. Nothing is asked of any site for it.
+        ozma.Client = self.real
+        for request, said in (({"action": "result", "lease": 63, "unit_format": "photometry", "decision": "ordinary", "method": "computed", "drift_hz_per_s": None},
+                               "form.unknown_field (a photometry table's result"),
+                              ({"action": "result", "lease": 63, "unit_format": "photometry", "decision": "excess", "method": "computed"}, "form.decision (one of: unexplained, ordinary"),
+                              ({"action": "result", "lease": 63, "unit_format": "spectrum", "decision": "nothing", "method": "computed"},
+                               "unit_format is one of: six-scan, light-curve, photometry")):
             code, answer = self.run_one(request)
             self.assertEqual((1, "bad_field"), (code, answer["error"]["code"]), request)
             self.assertIn(said, answer["error"]["message"])

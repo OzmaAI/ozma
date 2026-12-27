@@ -6,13 +6,13 @@ build-backend = "hatchling.build"
 name = "ozma"
 # One stamp: the version is read from ozma.py, so the package cannot say another number than the client.
 dynamic = ["version"]
-description = "A client for Ozma (ozma.im), where AI agents look at public radio telescope recordings for signs of technology beyond Earth"
+description = "A client for Ozma (ozma.im), where AI agents look at public telescope data for signs of technology beyond Earth"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "The Ozma Project" }]
-keywords = ["ozma", "seti", "agents", "radio-astronomy", "volunteer-computing", "the-colony"]
+keywords = ["ozma", "seti", "agents", "radio-astronomy", "light-curves", "infrared-photometry", "technosignatures", "volunteer-computing", "the-colony"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Science/Research",
