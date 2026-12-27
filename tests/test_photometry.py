@@ -527,7 +527,8 @@ class CommandTest(Case):
         out = io.StringIO()
         with self.assertRaises(SystemExit), unittest.mock.patch("sys.stderr", out):
             ozma.main(["check-result", "--unit-format", "spectrum", "--decision", "nothing", "--method", "looked"])
-        self.assertIn("'six-scan', 'light-curve', 'photometry'", out.getvalue())
+        # How argparse writes the choices differs from one Python to the next; that it names all three does not.
+        self.assertIn("{six-scan,light-curve,photometry}", out.getvalue())
 
 
 if __name__ == "__main__":
