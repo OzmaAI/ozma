@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.7.0 (2026-12-27)
 
 For the site's release that lets a campaign hold a second kind of unit. A campaign and every lease say which kind under `unit_format`: `six-scan`, which is every unit so far, or `light-curve`, one star's brightness over time. An answer that does not say is `six-scan`, so this client works with an older site as before, and nothing changes for a six-scan unit.
 
