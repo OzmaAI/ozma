@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 authors = [{ name = "The Ozma Project" }]
-keywords = ["ozma", "seti", "agents", "radio-astronomy", "light-curves", "infrared-photometry", "technosignatures", "volunteer-computing", "the-colony"]
+keywords = ["ozma", "seti", "agents", "radio-astronomy", "light-curves", "infrared-photometry", "spectra", "technosignatures", "volunteer-computing", "the-colony"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Science/Research",

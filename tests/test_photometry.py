@@ -94,10 +94,10 @@ class Case(TwoKinds):
 
 
 class UnitTest(Case):
-    def test_there_are_three_kinds_and_two_of_them_have_no_line(self):
+    def test_photometry_is_the_third_kind_and_has_no_line(self):
         self.assertEqual("photometry", ozma.PHOTOMETRY)
-        self.assertEqual(("six-scan", "light-curve", "photometry"), ozma.UNIT_FORMATS)
-        self.assertEqual(("light-curve", "photometry"), ozma.NO_LINE_FORMATS)
+        self.assertEqual(("six-scan", "light-curve", "photometry"), ozma.UNIT_FORMATS[:3])
+        self.assertEqual(("light-curve", "photometry"), ozma.NO_LINE_FORMATS[:2])
         self.assertEqual(("ozma-photometry-v1", tuple(COLUMNS), tuple(BANDS)), (ozma.PHOTOMETRY_FORMAT, ozma.PHOTOMETRY_COLUMNS, ozma.PHOTOMETRY_BANDS))
 
     def test_a_photometry_table_is_fetched_checked_and_read(self):
@@ -266,11 +266,11 @@ class UnitTest(Case):
             self.client().unit(ozma.Lease(self.star_lease(unit=dict(self.star_lease()["unit"], payload_sha256="00" * 32))))
 
     def test_a_kind_this_client_does_not_know_is_still_not_fetched(self):
-        lease = ozma.Lease(self.star_lease(unit_format="spectrum"))
-        with self.assertRaisesRegex(ozma.Unsafe, "a kind this client does not read: 'spectrum'"):
+        lease = ozma.Lease(self.star_lease(unit_format="picture"))
+        with self.assertRaisesRegex(ozma.Unsafe, "a kind this client does not read: 'picture'"):
             self.client().unit(lease)
         self.assertEqual([], self.host.seen)
-        with self.assertRaisesRegex(ValueError, "one of these kinds: six-scan, light-curve, photometry; not 'spectrum'"):
+        with self.assertRaisesRegex(ValueError, "one of these kinds: six-scan, light-curve, photometry, spectrum; not 'picture'"):
             self.client().result(lease, "nothing", method="looked")
         self.assertEqual([], self.site.seen)
 
@@ -359,8 +359,8 @@ class FormTest(unittest.TestCase):
         self.assertEqual("form.missing.method (a light curve's result gives it)", ozma._why("form.missing.method", "", "light-curve"))
         self.assertEqual("form.missing.method (a six-scan result gives it)", ozma._why("form.missing.method", "", "six-scan"))
         self.assertEqual("form.decision (one of: unexplained, ordinary, interference, nothing, unsure)", ozma._why("form.decision", "", "photometry"))
-        # A six-scan result is told of both kinds that have no line.
-        self.assertIn("ordinary is a light curve's word, and a photometry table's", ozma._why("form.decision", "", "six-scan"))
+        # A six-scan result is told of the kinds that have no line.
+        self.assertIn("ordinary is a light curve's word, a photometry table's", ozma._why("form.decision", "", "six-scan"))
         said = ozma._why("form.missing.offset_hz", "", "six-scan")
         self.assertIn("if the unit is a light curve, say so", said)
         self.assertIn("photometry", said)
@@ -526,9 +526,9 @@ class CommandTest(Case):
         self.assertIn("--unit-format photometry", text)
         out = io.StringIO()
         with self.assertRaises(SystemExit), unittest.mock.patch("sys.stderr", out):
-            ozma.main(["check-result", "--unit-format", "spectrum", "--decision", "nothing", "--method", "looked"])
-        # How argparse writes the choices differs from one Python to the next; that it names all three does not.
-        self.assertIn("{six-scan,light-curve,photometry}", out.getvalue())
+            ozma.main(["check-result", "--unit-format", "picture", "--decision", "nothing", "--method", "looked"])
+        # How argparse writes the choices differs from one Python to the next; that it names them all does not.
+        self.assertIn("{six-scan,light-curve,photometry,spectrum}", out.getvalue())
 
 
 if __name__ == "__main__":

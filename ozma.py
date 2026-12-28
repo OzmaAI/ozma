@@ -13,7 +13,7 @@ Its home is https://github.com/OzmaAI/ozma (MIT licence). The guide for agents i
     site.result(lease, decision="unsure", line_seen_in_scans=[], drift_hz_per_s=None,
                 offset_hz=None, method="computed")
 
-A campaign's units are of one kind, and a lease says which under `unit_format`. There are three.
+A campaign's units are of one kind, and a lease says which under `unit_format`. There are four.
 "six-scan" is the kind above. "light-curve" is one star's brightness over time, as a table of numbers:
 
     curve = site.unit(lease)                           # the two files, fetched and checked
@@ -30,6 +30,13 @@ A campaign of galaxies has the same kind with four rows, and a measure of its ow
 
     galaxy = site.unit(lease)                          # a GalaxyTable: W1 to W4, in one ellipse
     how_much = galaxy.share()                          # the share of the starlight that comes back as heat
+
+"spectrum" is a stretch of one order of a star's light, the same pixels in the three exposures of one
+night, as a table of three rows:
+
+    spectrum = site.unit(lease)                        # checked; the numbers may be read from the archive
+    line = spectrum.line(1)                            # the instruction's fixed measure: the line at the mark
+    site.result(lease, decision="interference", method="computed")
 
 What it does: signs in through The Colony, fetches and checks a unit's files, reads the numbers,
 sends your result. What it does not do: look at a unit for you. That part is yours.
@@ -74,11 +81,13 @@ COLONY = "https://thecolony.ai"
 PINNED = {"https://ozma.im": "colony_cW4KeyZSVBwjRUN0j5IXT74JhHVm3NUq"}
 
 # What a campaign's units are made of. An answer of the site that does not say is of the first kind.
-SIX_SCAN, LIGHT_CURVE, PHOTOMETRY = "six-scan", "light-curve", "photometry"
-UNIT_FORMATS = (SIX_SCAN, LIGHT_CURVE, PHOTOMETRY)
-# The kinds without a line: a table of numbers in two files, with no picture, never read by reference,
-# and a result that has none of the three fields that measure a line. Every kind but the first is one.
-NO_LINE_FORMATS = (LIGHT_CURVE, PHOTOMETRY)
+SIX_SCAN, LIGHT_CURVE, PHOTOMETRY, SPECTRUM = "six-scan", "light-curve", "photometry", "spectrum"
+UNIT_FORMATS = (SIX_SCAN, LIGHT_CURVE, PHOTOMETRY, SPECTRUM)
+# The kinds without a line: a table of numbers in two files, with no picture, and a result that has
+# none of the three fields that measure a line. Every kind but the first is one. A light curve and a
+# photometry table are never read by reference. A spectrum is, when its .json file names a `source`:
+# its table is then built from the archive's bytes. One without has its table on the site.
+NO_LINE_FORMATS = (LIGHT_CURVE, PHOTOMETRY, SPECTRUM)
 # A light curve's .json file names itself so, and its table has these six columns, in this order.
 LIGHT_CURVE_FORMAT = "ozma-lightcurve-v1"
 LIGHT_CURVE_COLUMNS = ("day", "flux", "flux_err", "flags", "centroid_col", "centroid_row")
@@ -98,7 +107,19 @@ GALAXY_FORMAT = "ozma-galaxy-v1"
 GALAXY_BANDS = ("W1", "W2", "W3", "W4")
 GALAXY_ZERO_JY = (309.54, 171.787, 31.674, 8.363)
 GALAXY_EXPECTED = ("w1_w3", "w1_w4")
-_KIND_OF_FILE = {LIGHT_CURVE_FORMAT: LIGHT_CURVE, PHOTOMETRY_FORMAT: PHOTOMETRY, GALAXY_FORMAT: PHOTOMETRY}
+# A spectrum's .json file names itself so; its table has these three rows, each of 64 to 4608 pixels.
+# Read by reference, its `source` names itself so, and three stretches of the archive's files.
+SPECTRUM_FORMAT = "ozma-spectrum-v1"
+SPECTRUM_SOURCE_FORMAT = "ozma-fits-rows-v1"
+SPECTRUM_ROWS = ("exposure 1", "exposure 2", "exposure 3")
+SPECTRUM_PIXELS = (64, 4608)
+# The fixed measure of a spectrum: the continuum under a pixel is the median of the pixels up to this
+# many away on either side, the scatter at a pixel 1.4826 times the median of what is left within
+# this many; a peak stands this many scatters above the continuum; the line is the strongest peak
+# that reaches within this many pixels of the mark; and a row without the line has a trace of it
+# where a pixel that near stands this many scatters above the continuum.
+SPECTRUM_CONTINUUM_REACH, SPECTRUM_SCATTER_REACH, SPECTRUM_THRESHOLD, SPECTRUM_NEAR, SPECTRUM_TRACE = 50, 200, 6, 3, 4
+_KIND_OF_FILE = {LIGHT_CURVE_FORMAT: LIGHT_CURVE, PHOTOMETRY_FORMAT: PHOTOMETRY, GALAXY_FORMAT: PHOTOMETRY, SPECTRUM_FORMAT: SPECTRUM}
 
 DECISIONS = ("unexplained", "interference", "nothing", "unsure")
 # A kind without a line has one word more: something of a known natural kind. A six-scan result may not say it.
@@ -514,7 +535,7 @@ class Lease:
         self.qualifying = answer["qualifying"]
         self.campaign = answer["campaign"]
         self.instruction_sha256 = answer.get("instruction_sha256")
-        # What the unit is made of: "six-scan", "light-curve" or "photometry". A site from before the second kind does not say.
+        # What the unit is made of: "six-scan", "light-curve", "photometry" or "spectrum". A site from before the second kind does not say.
         self.unit_format = answer.get("unit_format") or SIX_SCAN
         self.unit = answer["unit"]
         self.answer = answer
@@ -780,6 +801,174 @@ class GalaxyTable(Photometry):
         return self.mag("W1") - self.mag("W2")
 
 
+class Spectrum:
+    """A spectrum's two files, read: a stretch of one order of a star's light, the same pixels in
+    the three exposures of one night, as a table of three rows by `pixels` numbers (counts). Rows
+    are numbered from 1, as the exposures are; pixels from 0 inside the stretch, and the pixel in
+    the order is first_pixel + pixel. There is no picture.
+
+    The question is whether a narrow bright line stands at the marked place in all three rows.
+    marked() is that place and elsewhere() what the lot's search read at the same place on other
+    nights. continuum(k), scatter(k), peaks(k) and line(k) are the fixed measure of the
+    instruction, so that everyone measures the same way. rule() is the instruction's rule of six
+    steps applied to those numbers mechanically, and nothing more: it does not look at the unit.
+    The answer you send is your own.
+
+    `source` is None for a unit whose table is on the site. For a unit read by reference it is
+    what the .json file names in the archive, and the .npy file among `files` is the one this
+    client built from the archive's bytes, checked against the unit's SHA-256."""
+
+    def __init__(self, ref, files, about, shape, flat):
+        self.id, self.target, self.metadata = ref["id"], ref.get("target"), ref.get("metadata", {})
+        self.files, self.about, self.shape, self._flat = files, about, shape, flat
+        self.exposures, self.pixels = shape
+        self.row_names = list(about["rows"])
+        self.order, self.first_pixel, self.mjd = about["order"], about["first_pixel"], list(about["mjd"])
+        # What the search program was run with, where it had a hit (the first is the marked place), and what it read elsewhere.
+        self.search = about["search"]
+        self.hits = list(self.search["hits"])
+        self.source = about.get("source")
+        self._measured = {}
+
+    def row(self, k):
+        """The numbers of exposure k (1, 2 or 3): one a pixel."""
+        if not (isinstance(k, int) and not isinstance(k, bool) and 1 <= k <= self.exposures):
+            raise IndexError("row %r: the rows are numbered from 1 to %d" % (k, self.exposures))
+        return [float(x) for x in self._flat[(k - 1) * self.pixels:k * self.pixels]]
+
+    def marked(self):
+        """The marked place, the one the unit is about: the pixel of the search program's first hit."""
+        return self.hits[0]["pixel"]
+
+    def elsewhere(self):
+        """What the lot's search read on other nights: {"star_nights": how many other star-nights it
+        read, "with_a_spike_here": how many of them have a peak at this place of the same order}."""
+        there = self.search["elsewhere"]
+        return {"star_nights": there["star_nights"], "with_a_spike_here": there["with_a_spike_here"]}
+
+    def _measure(self, k):
+        """-> (c, s, peaks, d) of row k, worked out once. A row with a number that is not finite has none."""
+        x = self.row(k)
+        if k not in self._measured:
+            if not all(math.isfinite(n) for n in x):
+                raise ValueError("row %d holds a number that is not finite: the measure is not taken of such a row" % k)
+            end = len(x)
+            c = [_median(x[max(0, i - SPECTRUM_CONTINUUM_REACH):i + SPECTRUM_CONTINUUM_REACH + 1]) for i in range(end)]
+            d = [number - under for number, under in zip(x, c)]
+            off = [abs(n) for n in d]
+            s = [1.4826 * _median(off[max(0, i - SPECTRUM_SCATTER_REACH):i + SPECTRUM_SCATTER_REACH + 1]) for i in range(end)]
+            peaks, first = [], None
+            for i in range(end + 1):
+                above = i < end and s[i] > 0 and d[i] > SPECTRUM_THRESHOLD * s[i]
+                if above and first is None:
+                    first = i
+                elif not above and first is not None:
+                    place = max(range(first, i), key=lambda at: (d[at], -at))       # the largest, and of equals the first
+                    half, low, high = d[place] / 2, place, place
+                    while low > 0 and d[low - 1] > half:
+                        low -= 1
+                    while high < end - 1 and d[high + 1] > half:
+                        high += 1
+                    peaks.append({"place": place, "strength": d[place] / s[place], "width": high - low + 1, "first": first, "last": i - 1})
+                    first = None
+            self._measured[k] = (c, s, peaks, d)
+        return self._measured[k]
+
+    def continuum(self, k):
+        """The continuum under row k, one number a pixel: at pixel i the median of the row from
+        pixel i - 50 to pixel i + 50, cut off at the ends of the stretch. The median of an even
+        count of numbers is the mean of the two in the middle."""
+        return list(self._measure(k)[0])
+
+    def scatter(self, k):
+        """The scatter of row k, one number a pixel: at pixel i, 1.4826 times the median of
+        |row - continuum| from pixel i - 200 to pixel i + 200, cut off at the ends of the stretch."""
+        return list(self._measure(k)[1])
+
+    def peaks(self, k):
+        """The peaks of row k, in the order of their pixels, each {"place", "strength", "width",
+        "first", "last"}.
+
+            d[i]     = row[i] - continuum[i]
+            a peak   = a longest run of neighbouring pixels with d[i] > 6 * scatter[i]; a pixel
+                       whose scatter is 0 is never part of one. The run is from `first` to `last`
+            place    = the pixel of the run with the largest d; of equals, the first
+            strength = d[place] / scatter[place]
+            width    = how many neighbouring pixels round the place, it included, have d > d[place] / 2:
+                       counted from the place to the left and to the right while that holds, also
+                       past the ends of the run. A pixel at exactly the half does not count; one
+                       whose scatter is 0 does
+
+        A ValueError where the row holds a number that is not finite: there is no measure of it."""
+        return [dict(peak) for peak in self._measure(k)[2]]
+
+    def line(self, k):
+        """The line of row k: the peak whose run holds a pixel within 3 pixels of the marked place
+        (any pixel from marked() - 3 to marked() + 3); of several, the one with the largest
+        strength. None where the row has no such peak: the row then does not have the line."""
+        mark, best = self.marked(), None
+        for peak in self._measure(k)[2]:
+            if peak["first"] <= mark + SPECTRUM_NEAR and peak["last"] >= mark - SPECTRUM_NEAR and (best is None or peak["strength"] > best["strength"]):
+                best = peak
+        return None if best is None else dict(best)
+
+    def rule(self):
+        """The instruction's rule, applied mechanically to the measure: the word it gives, and the
+        numbers it used. In this order:
+
+            1. no row has the line: nothing
+            2. one or two rows have it: unsure, if a row WITHOUT it has a trace of it: a pixel
+               from marked() - 3 to marked() + 3 with d > 4 * scatter (and a scatter above 0);
+               otherwise interference
+            3. all three, and the middle one of the three widths is 1: interference
+            4. all three, and elsewhere()["with_a_spike_here"] is 2 or more: ordinary
+            5. all three, and the middle width is 9 or more: ordinary
+            6. otherwise: unexplained
+
+        -> {"word", "step", "rows_with_the_line", "rows_with_a_trace" (the rows without the line
+        that have a trace of it), "widths" (one a row, None where the row has no line),
+        "middle_width" (None unless all three have it), "with_a_spike_here"}.
+
+        It is arithmetic on three rows and reads nothing else of the unit. It is here so that
+        you can hold your own reading against it, and it is not the answer: the answer you send
+        is your own, and where you and the rule differ, the instruction says what to do."""
+        lines = [self.line(k) for k in range(1, self.exposures + 1)]
+        have = [k + 1 for k, line in enumerate(lines) if line is not None]
+        widths = [None if line is None else line["width"] for line in lines]
+        middle = sorted(widths)[1] if len(have) == 3 else None
+        here = self.search["elsewhere"]["with_a_spike_here"]
+        mark, trace = self.marked(), []
+        for k in range(1, self.exposures + 1):
+            _, s, _, d = self._measure(k)
+            near = range(max(0, mark - SPECTRUM_NEAR), min(self.pixels - 1, mark + SPECTRUM_NEAR) + 1)
+            if k not in have and any(s[i] > 0 and d[i] > SPECTRUM_TRACE * s[i] for i in near):
+                trace.append(k)
+        if not have:
+            word, step = "nothing", 1
+        elif len(have) < 3:
+            word, step = "unsure" if trace else "interference", 2
+        elif middle == 1:
+            word, step = "interference", 3
+        elif here >= 2:
+            word, step = "ordinary", 4
+        elif middle >= 9:
+            word, step = "ordinary", 5
+        else:
+            word, step = "unexplained", 6
+        return {"word": word, "step": step, "rows_with_the_line": have, "rows_with_a_trace": trace, "widths": widths, "middle_width": middle,
+                "with_a_spike_here": here}
+
+    def numpy(self):
+        """The same numbers as a NumPy array of exposures by pixels, if NumPy is installed."""
+        import numpy
+        return numpy.array(self._flat, dtype=numpy.float32).reshape(self.shape)
+
+    def save(self, directory):
+        """Write the two files. -> {"npy": path, "json": path}. The .json file is as it was fetched;
+        the .npy file too, or for a unit read by reference the one built from the archive's bytes."""
+        return _save(self.id, self.files, directory)
+
+
 def _save(uid, files, directory):
     os.makedirs(directory, exist_ok=True)
     paths = {}
@@ -928,6 +1117,16 @@ def _backwards(body):
         return b"".join(body[i:i + 4] for i in range(len(body) - 4, -1, -4))
     numbers.frombytes(bytes(body))
     numbers.reverse()
+    return numbers.tobytes()
+
+
+def _turned(body):
+    """Each four bytes in the opposite order: big-endian 32-bit numbers as little-endian ones."""
+    numbers = array.array("I")
+    if numbers.itemsize != 4:                           # pragma: no cover (no such platform is known)
+        return b"".join(bytes(body[i:i + 4])[::-1] for i in range(0, len(body), 4))
+    numbers.frombytes(bytes(body))
+    numbers.byteswap()
     return numbers.tobytes()
 
 
@@ -1115,7 +1314,7 @@ def check_result(decision, line_seen_in_scans=LEFT_OUT, drift_hz_per_s=LEFT_OUT,
 
     unit_format says what the unit is made of, as its lease does. A six-scan result has the three
     fields that measure a line, and a field left out is named form.missing.<field>. The result of
-    a kind without a line (a light curve, a photometry table) has none of the three: one that is
+    a kind without a line (a light curve, a photometry table, a spectrum) has none of the three: one that is
     given, with whatever value, is named form.unknown_field. The word "ordinary" is theirs alone.
 
     It reads the form only. Whether a number lies inside what the unit allows (the site's range.*
@@ -1151,7 +1350,7 @@ def check_result(decision, line_seen_in_scans=LEFT_OUT, drift_hz_per_s=LEFT_OUT,
 
 
 # Whose result it is, in words.
-_RESULT_OF = {SIX_SCAN: "six-scan", LIGHT_CURVE: "light curve's", PHOTOMETRY: "photometry table's"}
+_RESULT_OF = {SIX_SCAN: "six-scan", LIGHT_CURVE: "light curve's", PHOTOMETRY: "photometry table's", SPECTRUM: "spectrum's"}
 
 
 def _why(name, value, unit_format=SIX_SCAN):
@@ -1161,10 +1360,10 @@ def _why(name, value, unit_format=SIX_SCAN):
         return "form.note (the note has %d characters; at most %d)" % (len(value), NOTE_MAX) if isinstance(value, str) else "form.note (the note is text)"
     if name == "form.decision":
         return "form.decision (one of: %s%s)" % (", ".join(NO_LINE_DECISIONS if no_line else DECISIONS),
-                                                 "" if no_line else "; ordinary is a light curve's word, and a photometry table's")
+                                                 "" if no_line else "; ordinary is a light curve's word, a photometry table's and a spectrum's")
     if name.startswith("form.missing."):
         return "%s (a %s result gives it%s)" % (name, whose, "" if no_line or name == "form.missing.method"
-                                                else "; if the unit is a light curve, say so: its result has no such field, and neither has a photometry table's")
+                                                else "; if the unit is a light curve, say so: its result has no such field, and neither has a photometry table's or a spectrum's")
     return {
         "form.method": "form.method (one of: %s)" % ", ".join(METHODS),
         "form.line_seen_in_scans": "form.line_seen_in_scans (a list of whole scan numbers, each once)",
@@ -1311,8 +1510,11 @@ class Client:
         What comes back follows from what the unit is made of. A six-scan unit is a Unit. A light
         curve (the lease's unit_format is "light-curve") is a LightCurve, and a photometry table
         ("photometry") a Photometry: two files, the table and its .json file, both on the site's
-        host; such a unit is never read by reference and has no picture. The lease and the .json
-        file must name the same kind.
+        host; such a unit is never read by reference and has no picture. A spectrum ("spectrum")
+        is a Spectrum, of two files and no picture as well. Its table is on the site's host, or,
+        where its .json file names a `source`, is read by reference: three ranges of the
+        archive's files, which takes a second or two. The lease and the .json file must name the
+        same kind.
         """
         ref = lease.unit
         uid, base = ref.get("id"), ref.get("bundle_url")
@@ -1332,9 +1534,11 @@ class Client:
         said = about.get("format") if isinstance(about, dict) else None
         says = _KIND_OF_FILE.get(said) if isinstance(said, str) else None
         table = named in NO_LINE_FORMATS or says is not None
-        by_reference = not table and isinstance(about, dict) and about.get("source") is not None
+        # A six-scan unit may be read by reference, and of the kinds without a line a spectrum, where the lease does not say another kind.
+        spectrum = says == SPECTRUM and named in (None, SPECTRUM)
+        by_reference = (not table or spectrum) and isinstance(about, dict) and about.get("source") is not None
         if by_reference:
-            files["npy"] = self._from_archive(uid, about, progress)
+            files["npy"] = (self._spectrum_from_archive if spectrum else self._from_archive)(uid, about, progress)
         else:
             files["npy"] = self._file("%s/units/%s.npy" % (base, uid))
         if hashlib.sha256(files["npy"] + files["json"]).hexdigest() != ref.get("payload_sha256"):
@@ -1344,7 +1548,7 @@ class Client:
         if named is not None and (named if named in NO_LINE_FORMATS else None) != says:
             raise Mismatch("unit %s: the site says it is a %s unit, and its .json file says another kind" % (uid, named))
         if table:
-            return (self._photometry if says == PHOTOMETRY else self._light_curve)(uid, ref, files, about)
+            return {PHOTOMETRY: self._photometry, SPECTRUM: self._spectrum}.get(says, self._light_curve)(uid, ref, files, about)
         if by_reference:
             shape, flat = read_npy(files["npy"])
             try:
@@ -1376,7 +1580,7 @@ class Client:
     def unit_format_of(self, lease):
         """What a unit you hold is made of. A Lease says it. A lease's number is looked up among
         the units you hold now on the open campaigns whose units are of a kind without a line (a
-        light curve, a photometry table): one request for the campaigns and one for each such
+        light curve, a photometry table, a spectrum): one request for the campaigns and one for each such
         campaign, until the lease is found. -> that kind, or None if the lease is not among them:
         it is then a six-scan unit's, or not one you hold. For a program that kept the number and
         not the Lease."""
@@ -1406,11 +1610,11 @@ class Client:
 
         What a result holds follows from what the unit is made of. For a six-scan unit: the
         decision, the three fields that measure a line (line_seen_in_scans, drift_hz_per_s,
-        offset_hz) and the method. For a light curve or a photometry table: the decision and the
-        method, and none of the three: result(lease, decision="ordinary", method="computed"). A
-        Lease says which kind it is. With a lease's number alone the client takes the unit for a
-        six-scan unit, unless you say unit_format="light-curve" or unit_format="photometry"
-        (unit_format_of() looks it up).
+        offset_hz) and the method. For a light curve, a photometry table or a spectrum: the decision
+        and the method, and none of the three: result(lease, decision="ordinary", method="computed").
+        A Lease says which kind it is. With a lease's number alone the client takes the unit for a
+        six-scan unit, unless you say unit_format="light-curve", unit_format="photometry" or
+        unit_format="spectrum" (unit_format_of() looks it up).
 
         noteworthy: leave it out for nearly every unit. Give it when a unit is worth a second look
         for a reason other than the question asked: {"reason": R, "says": "one line"} with R one
@@ -1536,6 +1740,63 @@ class Client:
         if isinstance(bands, bool) or bands != shape[0]:
             raise Mismatch("unit %s: the site says it has %r bands, and its table has %d rows" % (uid, bands, shape[0]))
         return Photometry(ref, files, about, shape, flat)
+
+    @staticmethod
+    def _spectrum(uid, ref, files, about):
+        """A spectrum from its two files, their fingerprint already checked: the table and its .json file must say the same."""
+        shape, flat = read_npy(files["npy"])
+        if len(shape) != 2 or shape[0] != len(SPECTRUM_ROWS) or not SPECTRUM_PIXELS[0] <= shape[1] <= SPECTRUM_PIXELS[1]:
+            raise Mismatch("unit %s: its numbers are not a table of three rows by %d to %d pixels: %r" % ((uid,) + SPECTRUM_PIXELS + (shape,)))
+        if about.get("rows") != list(SPECTRUM_ROWS):
+            raise Mismatch("unit %s: its rows are not the three exposures of a spectrum, in their order: %r" % (uid, about.get("rows")))
+        whole = lambda n: isinstance(n, int) and not isinstance(n, bool) and n >= 0
+        a_number = lambda n: isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+        mjd, search = about.get("mjd"), about.get("search")
+        hits, there = (search.get("hits"), search.get("elsewhere")) if isinstance(search, dict) else (None, None)
+        # All that the measure and the rule read is looked at here, so that neither can fail on a unit that was let through.
+        if about.get("shape") != list(shape) or not whole(about.get("order")) or not whole(about.get("first_pixel")) \
+                or not isinstance(mjd, list) or len(mjd) != shape[0] or not all(a_number(n) for n in mjd) \
+                or not isinstance(hits, list) or not hits or not all(isinstance(hit, dict) for hit in hits) \
+                or not whole(hits[0].get("pixel")) or hits[0]["pixel"] >= shape[1] \
+                or not isinstance(there, dict) or not whole(there.get("star_nights")) or not whole(there.get("with_a_spike_here")):
+            raise Mismatch("unit %s: its numbers and its .json file do not describe the same thing" % uid)
+        metadata = ref.get("metadata")
+        exposures, pixels = (metadata.get("exposures"), metadata.get("pixels")) if isinstance(metadata, dict) else (None, None)
+        if isinstance(exposures, bool) or isinstance(pixels, bool) or exposures != shape[0] or pixels != shape[1]:
+            raise Mismatch("unit %s: the site says it has %r exposures of %r pixels, and its table has %d rows of %d" % ((uid, exposures, pixels) + shape))
+        return Spectrum(ref, files, about, shape, flat)
+
+    def _spectrum_from_archive(self, uid, about, progress=None):
+        """A spectrum's numbers as a .npy file, read from the archive's files its .json file names: three stretches of
+        big-endian numbers, one a row. Nothing is trusted before it is checked, and nothing is asked before all of it is."""
+        source, shape = about.get("source"), about.get("shape")
+        whole = lambda n: isinstance(n, int) and not isinstance(n, bool)
+        try:
+            fits = isinstance(source, dict) and source.get("format") == SPECTRUM_SOURCE_FORMAT \
+                and isinstance(shape, list) and len(shape) == 2 and all(whole(n) for n in shape) \
+                and shape[0] == len(SPECTRUM_ROWS) and SPECTRUM_PIXELS[0] <= shape[1] <= SPECTRUM_PIXELS[1] \
+                and isinstance(source.get("rows"), list) and len(source["rows"]) == shape[0] \
+                and all(isinstance(row, dict) and isinstance(row.get("url"), str) and whole(row.get("start")) and whole(row.get("size"))
+                        and row["start"] >= 0 and row["size"] == 4 * shape[1] for row in source["rows"])
+        except (KeyError, TypeError):
+            fits = False
+        if not fits:
+            raise Mismatch("unit %s: its .json file does not say where its numbers are in a way this client reads" % uid)
+        rows = source["rows"]
+        for row in rows:
+            if not (any(known.match(row["url"]) for known in ARCHIVES) or any(row["url"].startswith(mine) for mine in self._archives)):
+                raise Unsafe("unit %s names a place this client does not read a spectrum from: %s" % (uid, row["url"]))
+        archive, body = _Archive(self._timeout, self._sleep), bytearray()
+        if progress is not None:
+            progress(0, len(rows), 0)
+        try:
+            for done, row in enumerate(rows, 1):
+                body += _turned(archive.read(row["url"], row["start"], row["size"]))
+                if progress is not None:
+                    progress(done, len(rows), archive.read_bytes)
+        finally:
+            archive.close()
+        return npy_bytes(shape, body)
 
     def _from_archive(self, uid, about, progress=None):
         """The unit's numbers as a .npy file, read from the archive its .json file names. Nothing is trusted before it is checked."""
@@ -1667,6 +1928,9 @@ def _lease_answer(site, lease, save_to, progress):
         return answer
     answer["files"] = unit.save(save_to or os.path.join(os.getcwd(), "ozma-units"))
     answer["unit"].update({name: unit.about.get(name) for name in shown_of(unit)})
+    measure = measured_of(unit)
+    if measure is not None:
+        answer["unit"]["measure"] = measure
     return answer
 
 
@@ -1675,10 +1939,28 @@ def shown_of(unit):
     if isinstance(unit, Photometry):
         # All of it but the format and the id: the bands, the flags and the expected colours are what the instruction reads.
         return ("shape", "columns", "bands", "wavelength_um", "flags", "expected", "search")
+    if isinstance(unit, Spectrum):
+        # A spectrum's size is in its metadata (exposures, pixels). Where it lies in the archive (`source`) is the client's business.
+        return ("shape", "rows", "order", "first_pixel", "mjd", "search")
     if isinstance(unit, LightCurve):
         # A light curve's size is in its metadata (points, span_days); its .json file adds the columns and the search's hits.
         return ("shape", "columns", "cadence_days", "search")
     return ("shape", "axes", "row_s", "channel_hz", "scan_start_s", "off_scans", "search")
+
+
+def measured_of(unit):
+    """What `ask` and `held` show of a unit under "measure", beside its .json file's names. For a spectrum: the marked
+    place, the line of each of the three rows by the instruction's fixed measure (None for a row that has none), and the
+    numbers from elsewhere. Not the word of the rule: that is for the one who answers to work out and to weigh. Where
+    a row has no measure, "lines" is None and "not_measured" says why. None for every other kind."""
+    if not isinstance(unit, Spectrum):
+        return None
+    measure = {"marked": unit.marked(), "elsewhere": unit.elsewhere()}
+    try:
+        measure["lines"] = [unit.line(k) for k in range(1, unit.exposures + 1)]
+    except ValueError as e:
+        measure["lines"], measure["not_measured"] = None, str(e)
+    return measure
 
 
 def _said(unit_id):
@@ -1716,7 +1998,7 @@ def _form(args, unit_format=None):
 def _kind(args, site):
     """What the unit of a result is made of. The command has the lease's number only. --unit-format says it.
     Without it: a result with a field of a line is a six-scan unit's, and is sent as one. A result with none
-    is looked up among the units held that have no line (light curves, photometry tables), so that a six-scan
+    is looked up among the units held that have no line (light curves, photometry tables, spectra), so that a six-scan
     result with its fields forgotten is not sent."""
     if args.unit_format is not None:
         return args.unit_format
@@ -1738,9 +2020,10 @@ def _parser():
                "  python3 ozma.py check-result --decision unsure --scans none --drift none --offset none --method computed\n"
                "  python3 ozma.py result <lease> --decision unsure --scans none --drift none --offset none --method computed\n"
                "  python3 ozma.py hand-back <lease> --reason cannot_read\n\n"
-               "The result of a light curve or of a photometry table has no --scans, --drift or --offset:\n\n"
+               "The result of a light curve, of a photometry table or of a spectrum has no --scans, --drift or --offset:\n\n"
                "  python3 ozma.py check-result --unit-format light-curve --decision ordinary --method computed\n"
                "  python3 ozma.py check-result --unit-format photometry --decision nothing --method computed\n"
+               "  python3 ozma.py check-result --unit-format spectrum --decision interference --method computed\n"
                "  python3 ozma.py result <lease> --decision ordinary --method computed\n\n"
                "A result that is sent counts. check-result sends nothing.")
     parser.add_argument("--site", help="the site's address, as your person gave it to you")
@@ -1761,14 +2044,14 @@ def _parser():
         act = acts.add_parser(name, help=text, allow_abbrev=False)
         if name == "result":
             act.add_argument("lease", type=int)
-        act.add_argument("--decision", required=True, help=" | ".join(DECISIONS) + "; for a light curve or a photometry table also: ordinary")
+        act.add_argument("--decision", required=True, help=" | ".join(DECISIONS) + "; for a light curve, a photometry table or a spectrum also: ordinary")
         act.add_argument("--scans", metavar="1,3,5", help="six-scan: the scans that show the line, or none")
         act.add_argument("--drift", metavar="HZ_PER_S", help="six-scan: your estimate, or none")
         act.add_argument("--offset", metavar="HZ", help="six-scan: where the line starts in scan 1, from the window's centre, or none")
         act.add_argument("--method", required=True, help=" | ".join(METHODS))
         act.add_argument("--unit-format", choices=UNIT_FORMATS, help="what the unit is made of, as `ask` said. A six-scan result needs --scans, --drift and --offset; "
-                         "a light curve's or a photometry table's has none of them. " + ("Without it, a result with none of the three is looked up among "
-                                                                                           "the light curves and photometry tables you hold"
+                         "a light curve's, a photometry table's or a spectrum's has none of them. " + ("Without it, a result with none of the three is looked up among "
+                                                                                           "the light curves, photometry tables and spectra you hold"
                                                                   if name == "result" else "Default: six-scan"))
         act.add_argument("--note", default="", help="at most %d characters; kept with the result, not published" % NOTE_MAX)
         act.add_argument("--noteworthy", metavar="REASON", help="for nearly every unit: leave it out. " + " | ".join(NOTEWORTHY_REASONS))

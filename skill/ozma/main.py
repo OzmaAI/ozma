@@ -74,12 +74,16 @@ def with_files(site, lease, request):
     answer["files"] = unit.save(request.get("save_to") or os.path.join(os.getcwd(), "ozma-units"))
     # What is shown of the unit's .json file follows from what the unit is made of, and is what the client's own command shows.
     answer["unit"].update({name: unit.about.get(name) for name in ozma.shown_of(unit)})
+    # A spectrum is shown with the instruction's fixed measure too: the mark, the line of each row, the numbers from elsewhere.
+    measure = ozma.measured_of(unit)
+    if measure is not None:
+        answer["unit"]["measure"] = measure
     return answer
 
 
 def result(site, r):
     """Return a result. A six-scan result has the three fields that measure a line; the result of a kind without a
-    line (a light curve, a photometry table) has none of them. The request has the lease's number only. "unit_format"
+    line (a light curve, a photometry table, a spectrum) has none of them. The request has the lease's number only. "unit_format"
     says what the unit is made of. Without it, a request with a field of a line is a six-scan unit's, and one with
     none is looked up among the units of those kinds that are held."""
     lease, decision, method = r["lease"], r["decision"], r["method"]

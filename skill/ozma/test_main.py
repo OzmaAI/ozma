@@ -23,6 +23,14 @@ STAR = {"format": "ozma-photometry-v1", "id": "p-00003", "shape": [7, 3], "colum
         "flags": {"cc_flags": "0000", "ext_flg": 0, "n_2mass": 1, "na": 0, "nb": 1, "ph_qual": "AAAU", "sat": [0.0, 0.0, 0.0, 0.0], "var_flg": "110n"},
         "expected": {"jk": [0.55, 0.65], "k_w1": [0.05, 0.02], "k_w2": [-0.02, 0.025], "k_w3": [0.089, 0.039]},
         "search": {"program": "colour excess, version 1", "threshold": 3, "hits": []}}
+# A spectrum's .json file, and its three rows of 64 pixels: the five numbers 1000 to 1004 over and over, and in the
+# first two rows three pixels far above them at the mark. Every number is made up.
+LINES = {"format": "ozma-spectrum-v1", "id": "sp-00004", "target": "made-004", "shape": [3, 64], "rows": list(ozma.SPECTRUM_ROWS), "order": 45, "first_pixel": 1342,
+         "mjd": [58508.1234, 58508.1248, 58508.1262],
+         "search": {"program": "spikes, version 1", "threshold": 6, "hits": [{"pixel": 32, "in_exposures": [1, 2], "strength": [9.0, 9.0], "width": [3, 3]}],
+                    "elsewhere": {"star_nights": 29, "with_a_spike_here": 0}}}
+WITH_LINE = [3000.0 if 31 <= i <= 33 else 1000.0 + i % 5 for i in range(64)]
+WITHOUT = [1000.0 + i % 5 for i in range(64)]
 
 
 class Site:
@@ -33,6 +41,7 @@ class Site:
     unit_fails = None
     curves = False                          # whether the campaign's units are light curves
     stars = False                           # whether they are photometry tables
+    spectra = False                         # whether they are spectra
 
     def __init__(self, address, api_key=None, colony=None, subject_token=None, keep=None):
         self.address, self.api_key, self.colony, self.subject_token, self.calls = address, api_key, colony, subject_token, []
@@ -45,7 +54,12 @@ class Site:
             if Site.fails is not None:
                 raise Site.fails
             if name == "unit_format_of":
-                return "photometry" if Site.stars else "light-curve" if Site.curves else None
+                return "spectrum" if Site.spectra else "photometry" if Site.stars else "light-curve" if Site.curves else None
+            if name in ("ask", "held", "unit") and Site.spectra:
+                lease = ozma.Lease({"lease": 74, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": False, "campaign": args[0], "unit_format": "spectrum",
+                                    "instruction_sha256": "0a" * 32, "unit": {"id": "sp-00004", "target": "made-004", "bundle_url": "https://files.example/lot",
+                                                                              "payload_sha256": "cd" * 32, "metadata": {"exposures": 3, "pixels": 64}}})
+                return {"ask": lease, "held": [lease]}.get(name) or ozma.Spectrum(args[0].unit, {"npy": b"table", "json": b"{}"}, LINES, (3, 64), WITH_LINE * 2 + WITHOUT)
             if name in ("ask", "held", "unit") and Site.stars:
                 lease = ozma.Lease({"lease": 63, "expires_at": "2027-01-10T12:20:00+00:00", "qualifying": False, "campaign": args[0], "unit_format": "photometry",
                                     "instruction_sha256": "ef" * 32, "unit": {"id": "p-00003", "target": None, "bundle_url": "https://files.example/lot",
@@ -80,7 +94,7 @@ class Site:
 
 class Case(unittest.TestCase):
     def setUp(self):
-        Site.made, Site.fails, Site.unit_fails, Site.curves, Site.stars = [], None, None, False, False
+        Site.made, Site.fails, Site.unit_fails, Site.curves, Site.stars, Site.spectra = [], None, None, False, False, False
         self.real = ozma.Client
         ozma.Client = Site
         self.addCleanup(lambda: setattr(ozma, "Client", self.real))
@@ -206,6 +220,37 @@ class Case(unittest.TestCase):
             code, answer = self.run_one({"action": "held", "campaign": "infrared", "save_to": d})
             self.assertEqual((0, ["photometry"], [[7, 3]]), (code, [got["unit_format"] for got in answer["result"]], [got["unit"]["shape"] for got in answer["result"]]))
 
+    def test_ask_saves_the_two_files_of_a_spectrum_and_shows_its_measure(self):
+        Site.spectra = True
+        with tempfile.TemporaryDirectory() as d:
+            code, answer = self.run_one({"action": "ask", "campaign": "lines", "save_to": d})
+            self.assertEqual(0, code)
+            got = answer["result"]
+            self.assertEqual((74, "lines", "spectrum"), (got["lease"], got["campaign"], got["unit_format"]))
+            measure = got["unit"].pop("measure")
+            self.assertEqual(dict({name: LINES[name] for name in ("shape", "rows", "order", "first_pixel", "mjd", "search")},
+                                  id="sp-00004", target="made-004", metadata={"exposures": 3, "pixels": 64}), got["unit"])
+            # The mark, the line of each row (the third has none), and the numbers from elsewhere; and no word of an answer.
+            self.assertEqual((32, {"star_nights": 29, "with_a_spike_here": 0}, None), (measure["marked"], measure["elsewhere"], measure["lines"][2]))
+            self.assertEqual([(3, 31, 33)] * 2, [(line["width"], line["first"], line["last"]) for line in measure["lines"][:2]])
+            self.assertEqual({"marked", "lines", "elsewhere"}, set(measure))
+            self.assertEqual({"npy": os.path.join(d, "sp-00004.npy"), "json": os.path.join(d, "sp-00004.json")}, got["files"])
+            self.assertEqual(["sp-00004.json", "sp-00004.npy"], sorted(os.listdir(d)))
+            code, answer = self.run_one({"action": "held", "campaign": "lines", "save_to": d})
+            self.assertEqual((0, ["spectrum"], [32]), (code, [got["unit_format"] for got in answer["result"]], [got["unit"]["measure"]["marked"] for got in answer["result"]]))
+
+    def test_a_spectrum_s_result_has_no_field_of_a_line(self):
+        told = {"method": "computed", "note": "", "noteworthy": None, "unit_format": "spectrum"}
+        self.assertEqual(0, self.run_one({"action": "result", "lease": 74, "unit_format": "spectrum", "decision": "interference", "method": "computed"})[0])
+        self.assertEqual([("result", (74, "interference"), told)], Site.made[-1].calls)
+        Site.spectra = True
+        self.assertEqual(0, self.run_one({"action": "result", "lease": 74, "decision": "unsure", "method": "computed"})[0])
+        self.assertEqual([("unit_format_of", (74,), {}), ("result", (74, "unsure"), told)], Site.made[-1].calls)
+        ozma.Client = self.real
+        code, answer = self.run_one({"action": "result", "lease": 74, "unit_format": "spectrum", "decision": "ordinary", "method": "computed", "offset_hz": None})
+        self.assertEqual((1, "bad_field"), (code, answer["error"]["code"]))
+        self.assertIn("form.unknown_field (a spectrum's result", answer["error"]["message"])
+
     def test_a_photometry_result_has_no_field_of_a_line(self):
         star = {"method": "computed", "note": "", "noteworthy": None, "unit_format": "photometry"}
         # Told the kind, the skill asks nothing: one call of the client.
@@ -220,7 +265,7 @@ class Case(unittest.TestCase):
         for request, said in (({"action": "result", "lease": 63, "unit_format": "photometry", "decision": "ordinary", "method": "computed", "drift_hz_per_s": None},
                                "form.unknown_field (a photometry table's result"),
                               ({"action": "result", "lease": 63, "unit_format": "photometry", "decision": "excess", "method": "computed"}, "form.decision (one of: unexplained, ordinary"),
-                              ({"action": "result", "lease": 63, "unit_format": "spectrum", "decision": "nothing", "method": "computed"},
+                              ({"action": "result", "lease": 63, "unit_format": "picture", "decision": "nothing", "method": "computed"},
                                "unit_format is one of: six-scan, light-curve, photometry")):
             code, answer = self.run_one(request)
             self.assertEqual((1, "bad_field"), (code, answer["error"]["code"]), request)
