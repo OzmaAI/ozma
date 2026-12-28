@@ -233,7 +233,7 @@ class Case(unittest.TestCase):
             # The mark, the line of each row (the third has none), and the numbers from elsewhere; and no word of an answer.
             self.assertEqual((32, {"star_nights": 29, "with_a_spike_here": 0}, None), (measure["marked"], measure["elsewhere"], measure["lines"][2]))
             self.assertEqual([(3, 31, 33)] * 2, [(line["width"], line["first"], line["last"]) for line in measure["lines"][:2]])
-            self.assertEqual({"marked", "lines", "elsewhere"}, set(measure))
+            self.assertEqual(({"marked", "lines", "elsewhere", "damaged"}, None), (set(measure), measure["damaged"]))
             self.assertEqual({"npy": os.path.join(d, "sp-00004.npy"), "json": os.path.join(d, "sp-00004.json")}, got["files"])
             self.assertEqual(["sp-00004.json", "sp-00004.npy"], sorted(os.listdir(d)))
             code, answer = self.run_one({"action": "held", "campaign": "lines", "save_to": d})

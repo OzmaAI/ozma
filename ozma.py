@@ -810,8 +810,9 @@ class Spectrum:
     The question is whether a narrow bright line stands at the marked place in all three rows.
     marked() is that place and elsewhere() what the lot's search read at the same place on other
     nights. continuum(k), scatter(k), peaks(k) and line(k) are the fixed measure of the
-    instruction, so that everyone measures the same way. rule() is the instruction's rule of six
-    steps applied to those numbers mechanically, and nothing more: it does not look at the unit.
+    instruction, so that everyone measures the same way. damaged() says whether the table is
+    damaged by the instruction's list. rule() is the instruction's rule applied to those numbers
+    mechanically (unsure for a damaged table, then its six steps), and nothing more: it does not look at the unit.
     The answer you send is your own.
 
     `source` is None for a unit whose table is on the site. For a unit read by reference it is
@@ -912,10 +913,30 @@ class Spectrum:
                 best = peak
         return None if best is None else dict(best)
 
+    def damaged(self):
+        """Why the table is damaged by the instruction's list, in words, or None if it is not: a number that is not
+        finite; more than half of a row's numbers below zero; in a row the scatter at the mark 0 or the continuum
+        at the mark 0 or below; one row's continuum at the mark more than ten times another's."""
+        rows = [self.row(k) for k in range(1, self.exposures + 1)]
+        if not all(math.isfinite(n) for x in rows for n in x):
+            return "a number in the table is not finite"
+        if any(2 * sum(1 for n in x if n < 0) > len(x) for x in rows):
+            return "more than half of a row's numbers are below zero"
+        mark, levels = self.marked(), []
+        for k in range(1, self.exposures + 1):
+            c, s, _, _ = self._measure(k)
+            if s[mark] == 0:
+                return "the scatter at the mark is 0 in a row"
+            if c[mark] <= 0:
+                return "the continuum at the mark is 0 or below in a row"
+            levels.append(c[mark])
+        return "one row's continuum at the mark is more than ten times another's" if max(levels) > 10 * min(levels) else None
+
     def rule(self):
         """The instruction's rule, applied mechanically to the measure: the word it gives, and the
         numbers it used. In this order:
 
+            0. the table is damaged (damaged() says why): unsure, and no further step is taken
             1. no row has the line: nothing
             2. one or two rows have it: unsure, if a row WITHOUT it has a trace of it: a pixel
                from marked() - 3 to marked() + 3 with d > 4 * scatter (and a scatter above 0);
@@ -925,13 +946,18 @@ class Spectrum:
             5. all three, and the middle width is 9 or more: ordinary
             6. otherwise: unexplained
 
-        -> {"word", "step", "rows_with_the_line", "rows_with_a_trace" (the rows without the line
-        that have a trace of it), "widths" (one a row, None where the row has no line),
-        "middle_width" (None unless all three have it), "with_a_spike_here"}.
+        -> {"word", "step", "damaged" (None, or why the table is damaged), "rows_with_the_line",
+        "rows_with_a_trace" (the rows without the line that have a trace of it), "widths" (one a
+        row, None where the row has no line), "middle_width" (None unless all three have it),
+        "with_a_spike_here"}. At step 0 the lists are empty and the widths None: nothing was measured.
 
         It is arithmetic on three rows and reads nothing else of the unit. It is here so that
         you can hold your own reading against it, and it is not the answer: the answer you send
         is your own, and where you and the rule differ, the instruction says what to do."""
+        why = self.damaged()
+        if why is not None:
+            return {"word": "unsure", "step": 0, "damaged": why, "rows_with_the_line": [], "rows_with_a_trace": [], "widths": [None] * self.exposures,
+                    "middle_width": None, "with_a_spike_here": self.search["elsewhere"]["with_a_spike_here"]}
         lines = [self.line(k) for k in range(1, self.exposures + 1)]
         have = [k + 1 for k, line in enumerate(lines) if line is not None]
         widths = [None if line is None else line["width"] for line in lines]
@@ -955,7 +981,7 @@ class Spectrum:
             word, step = "ordinary", 5
         else:
             word, step = "unexplained", 6
-        return {"word": word, "step": step, "rows_with_the_line": have, "rows_with_a_trace": trace, "widths": widths, "middle_width": middle,
+        return {"word": word, "step": step, "damaged": None, "rows_with_the_line": have, "rows_with_a_trace": trace, "widths": widths, "middle_width": middle,
                 "with_a_spike_here": here}
 
     def numpy(self):
@@ -1951,11 +1977,12 @@ def shown_of(unit):
 def measured_of(unit):
     """What `ask` and `held` show of a unit under "measure", beside its .json file's names. For a spectrum: the marked
     place, the line of each of the three rows by the instruction's fixed measure (None for a row that has none), and the
-    numbers from elsewhere. Not the word of the rule: that is for the one who answers to work out and to weigh. Where
-    a row has no measure, "lines" is None and "not_measured" says why. None for every other kind."""
+    numbers from elsewhere; and under "damaged" why the table is damaged by the instruction's list, or None. Not the
+    word of the rule: that is for the one who answers to work out and to weigh. Where a row has no measure, "lines"
+    is None and "not_measured" says why. None for every other kind."""
     if not isinstance(unit, Spectrum):
         return None
-    measure = {"marked": unit.marked(), "elsewhere": unit.elsewhere()}
+    measure = {"marked": unit.marked(), "elsewhere": unit.elsewhere(), "damaged": unit.damaged()}
     try:
         measure["lines"] = [unit.line(k) for k in range(1, unit.exposures + 1)]
     except ValueError as e:

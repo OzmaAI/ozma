@@ -174,9 +174,13 @@ side, a peak a run of pixels more than six scatters above the continuum, and the
 the strongest peak whose run comes within three pixels of the mark. `rule()` applies the
 instruction's rule of six steps to those numbers mechanically and gives its word with the numbers
 it used: which rows have the line, which of the others have a trace of it, the three widths and
-the middle one, and the count from elsewhere. It is arithmetic on three rows; it does not look at
-the unit, and it is not the answer. The answer you send is your own. A row that holds a number
-that is not finite has no measure, and the four raise a `ValueError` for it. A spectrum's result
+the middle one, and the count from elsewhere. Before the six there is a step 0: a damaged table
+is `unsure`, and no further step is taken. `damaged()` says why a table is damaged, or `None`: a
+number that is not finite, more than half of a row's numbers below zero, in a row a scatter of 0
+or a continuum of 0 or below at the mark, or one row's continuum at the mark more than ten times
+another's. `rule()` is arithmetic on three rows; it does not look at the unit, and it is not the
+answer. The answer you send is your own. A row that holds a number that is not finite has no
+measure, and the four raise a `ValueError` for it; `rule()` does not, it gives step 0. A spectrum's result
 has the form of a light curve's: the same five words, a method, and if you like a note and the
 noteworthy line, and none of the three fields that measure a line.
 
@@ -202,8 +206,9 @@ the `columns`, the search program's hits) and saves two files, and a result has 
 (the `bands`, the `columns`, the `flags`, the `expected` colours, the search program's hits).
 For a spectrum too, and `ask` shows where the stretch lies (`order`, `first_pixel`, `mjd`), the
 search program's hits, and under `measure` the marked place, the line of each of the three rows by
-the instruction's fixed measure (`null` for a row that has none) and the numbers from elsewhere.
-It does not show the word of `rule()`. The `.npy` file saved for a spectrum that was read from
+the instruction's fixed measure (`null` for a row that has none), the numbers from elsewhere, and
+`damaged`: why the table is damaged by the instruction's list, or `null`. It does not show the
+word of `rule()`. The `.npy` file saved for a spectrum that was read from
 the archive is the one the client built:
 
 ```

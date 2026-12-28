@@ -119,8 +119,28 @@ def trace_in(x, mark):
     return False
 
 
+def damage_of(rows, mark):
+    """Whether the table is damaged, by the instruction's list."""
+    for x in rows:
+        if any(v != v or v in (float("inf"), float("-inf")) for v in x):
+            return True
+    for x in rows:
+        if len([v for v in x if v < 0]) > len(x) / 2:
+            return True
+    levels = []
+    for x in rows:
+        c, _, s, _ = measured(x)
+        if s[mark] == 0 or c[mark] <= 0:
+            return True
+        levels.append(c[mark])
+    return any(one > 10 * other for one in levels for other in levels)
+
+
 def ruled(rows, mark, with_a_spike_here):
-    """-> (word, step, the rows that have the line, the three widths, the middle width, the rows without it that have a trace of it)"""
+    """-> (word, step, the rows that have the line, the three widths, the middle width, the rows without it that have a trace of it).
+    A damaged table is unsure at step 0, with none of the rest."""
+    if damage_of(rows, mark):
+        return "unsure", 0, [], [None, None, None], None, []
     word, step, have, widths, middle = ruled_five(rows, mark, with_a_spike_here)
     trace = [k + 1 for k in range(3) if k + 1 not in have and trace_in(rows[k], mark)]
     if step == 2 and trace:
@@ -215,8 +235,8 @@ class MeasureTest(unittest.TestCase):
             self.assertEqual(line_of(rows[0], self.MARK), line)
             self.assertEqual((30, 241, 270), (line["width"], line["first"], line["last"]))
             self.assertGreater(abs(line["place"] - self.MARK), 3)
-        self.assertEqual({"word": "ordinary", "step": 5, "rows_with_the_line": [1, 2, 3], "rows_with_a_trace": [], "widths": [30, 30, 30], "middle_width": 30,
-                          "with_a_spike_here": 0}, spectrum.rule())
+        self.assertEqual({"word": "ordinary", "step": 5, "damaged": None, "rows_with_the_line": [1, 2, 3], "rows_with_a_trace": [], "widths": [30, 30, 30],
+                          "middle_width": 30, "with_a_spike_here": 0}, spectrum.rule())
         self.assertEqual(ruled(rows, self.MARK, 0),
                          tuple(spectrum.rule()[name] for name in ("word", "step", "rows_with_the_line", "widths", "middle_width", "rows_with_a_trace")))
         # A run that ends at mark - 3, or starts at mark + 3, reaches; one pixel further off it does not.
@@ -254,10 +274,17 @@ class MeasureTest(unittest.TestCase):
             self.assertIn(450, [peak["place"] for peak in spectrum.peaks(k)])
             self.assertTrue(all(math.isfinite(peak["strength"]) for peak in spectrum.peaks(k)))
             self.assertIsNone(spectrum.line(k))
-        self.assertEqual(("nothing", 1, []), tuple(spectrum.rule()[name] for name in ("word", "step", "rows_with_the_line")))
+        # The rule does not come to its six steps for such a table: a scatter of nought at the mark is damage.
+        self.assertEqual(("unsure", 0, "the scatter at the mark is 0 in a row"), tuple(spectrum.rule()[name] for name in ("word", "step", "damaged")))
+        self.assertEqual(("unsure", 0), ruled(rows, 100, 0)[:2])
+        # With the mark in the noise, the same rows are measured and ruled as any others: the flat stretch is not in the way.
+        elsewhere = a_spectrum(rows, 450)
+        self.assertIsNone(elsewhere.damaged())
+        self.assertEqual([1, 2, 3], elsewhere.rule()["rows_with_the_line"])
+        self.assertEqual(ruled(rows, 450, 0), tuple(elsewhere.rule()[name] for name in ("word", "step", "rows_with_the_line", "widths", "middle_width", "rows_with_a_trace")))
         # A row that is one number throughout has no peak at all.
         flat = a_spectrum([[f32(7.0)] * 64] * 3, 32)
-        self.assertEqual(([], [0.0] * 64, None, "nothing"), (flat.peaks(2), flat.scatter(2), flat.line(2), flat.rule()["word"]))
+        self.assertEqual(([], [0.0] * 64, None, "unsure", 0), (flat.peaks(2), flat.scatter(2), flat.line(2), flat.rule()["word"], flat.rule()["step"]))
 
     def test_one_or_two_rows_with_the_line_and_a_trace_of_it_in_another_is_unsure(self):
         # Rows without noise: the continuum is 1002 and the scatter 1.4826, so four scatters are 5.93 and six 8.90.
@@ -285,11 +312,24 @@ class MeasureTest(unittest.TestCase):
         # A trace alters the second step only: with no row that has the line it is nothing, and with all three there is no row left to have one.
         got = a_spectrum([faint(256, 7.0)] * 3, self.MARK).rule()
         self.assertEqual(("nothing", 1, [], [1, 2, 3]), tuple(got[name] for name in ("word", "step", "rows_with_the_line", "rows_with_a_trace")))
-        # A pixel whose scatter is nought is no trace: a row of one number with one pixel above it.
-        still = [f32(1000.0)] * self.WIDTH
-        still[256] = f32(1500.0)
-        got = a_spectrum([line, still, plain], self.MARK).rule()
-        self.assertEqual(("interference", 2, []), (got["word"], got["step"], got["rows_with_a_trace"]))
+        # A pixel whose scatter is nought is no trace. For that the scatter must be above nought at the mark (or the table is
+        # damaged) and nought three pixels on: a row that turns from the five numbers to 1002 throughout, at the pixel
+        # where that is so. The continuum is 1002 all along it, and the pixel three from the mark stands 7 above.
+        def turning(at):
+            row = [f32(1000.0 + i % 5) if i < at else f32(1002.0) for i in range(self.WIDTH)]
+            row[259] = f32(1009.0)
+            return row
+        fits = [at for at in range(262, 420) if measured(turning(at))[2][256] > 0 and measured(turning(at))[2][259] == 0]
+        self.assertTrue(fits, "no row was found whose scatter is above nought at the mark and nought three pixels on")
+        still = turning(fits[0])
+        c, d, s, _ = measured(still)
+        self.assertEqual((1002.0, 7.0, 0.0), (c[259], d[259], s[259]))
+        spectrum = a_spectrum([line, still, plain], self.MARK)
+        self.assertEqual((0.0, 7.0), (spectrum.scatter(2)[259], still[259] - spectrum.continuum(2)[259]))
+        got = spectrum.rule()
+        self.assertEqual(("interference", 2, None, [1], []), tuple(got[name] for name in ("word", "step", "damaged", "rows_with_the_line", "rows_with_a_trace")))
+        self.assertEqual(ruled([line, still, plain], self.MARK, 0)[:3], ("interference", 2, [1]))
+        # The same 7 above where the scatter is not nought is a trace: the case above with faint(259, 7.0).
         # In noise, a bump made to stand between the two: the word is the one worked out here.
         rows = self.rows([(256, 400.0, NARROW)], [(254, 28.0, SHARP)], [])
         self.assertEqual(("unsure", 2, [1], [2]), tuple(ruled(rows, self.MARK, 0)[n] for n in (0, 1, 2, 5)), "the rows are not what they were made to be")
@@ -325,10 +365,48 @@ class MeasureTest(unittest.TestCase):
             got = spectrum.rule()
             want_word, want_step, have, widths, middle, trace = ruled(rows, self.MARK, elsewhere)
             self.assertEqual((word, step), (want_word, want_step), "case %d: the rows are not what they were made to be" % number)
-            self.assertEqual({"word": word, "step": step, "rows_with_the_line": have, "rows_with_a_trace": trace, "widths": widths, "middle_width": middle,
-                              "with_a_spike_here": elsewhere}, got, "case %d" % number)
+            self.assertEqual({"word": word, "step": step, "damaged": None, "rows_with_the_line": have, "rows_with_a_trace": trace, "widths": widths,
+                              "middle_width": middle, "with_a_spike_here": elsewhere}, got, "case %d" % number)
             self.assertEqual([None if spectrum.line(k) is None else spectrum.line(k)["width"] for k in (1, 2, 3)], got["widths"])
         self.assertIn(got["word"], ozma.NO_LINE_DECISIONS)
+
+    def test_a_damaged_table_is_unsure_before_any_step(self):
+        good = lambda scale=1.0: [scale * (1000.0 + ((i * 37) % 11) + (120.0 if 254 <= i <= 258 else 0.0)) for i in range(512)]
+        self.assertEqual(("unexplained", 6), tuple(a_spectrum([good(), good(), good()], 256).rule()[k] for k in ("word", "step")))
+        twelve = a_spectrum([good(), good(12.0), good(12.0)], 256).rule()
+        self.assertEqual(("unsure", 0, "one row's continuum at the mark is more than ten times another's"), (twelve["word"], twelve["step"], twelve["damaged"]))
+        self.assertEqual("unexplained", a_spectrum([good(), good(9.0), good(9.0)], 256).rule()["word"])
+        flat_row = [1000.0] * 512
+        self.assertEqual(("unsure", 0, "the scatter at the mark is 0 in a row"), tuple(a_spectrum([good(), flat_row, good()], 256).rule()[k] for k in ("word", "step", "damaged")))
+        low = [v - 5000.0 for v in good()]
+        self.assertEqual(("unsure", 0, "more than half of a row's numbers are below zero"), tuple(a_spectrum([good(), good(), low], 256).rule()[k] for k in ("word", "step", "damaged")))
+        nan = good(); nan[7] = float("nan")
+        self.assertEqual(("unsure", 0, "a number in the table is not finite"), tuple(a_spectrum([nan, good(), good()], 256).rule()[k] for k in ("word", "step", "damaged")))
+        self.assertIsNone(a_spectrum([good(), good(), good()], 256).rule()["damaged"])
+        # Each of these against the working out of this file's own, and the edges: exactly half below zero and exactly ten times are not damage.
+        half = [f32(-1.0 - i % 5) if i % 2 else f32(1000.0 + ((i * 37) % 11)) for i in range(512)]
+        more = list(half)
+        more[0] = f32(-3.0)
+        below = [f32(v - 1010.0) for v in good()]                      # all of it below zero but the line
+        inf = good()
+        inf[500] = float("inf")
+        ten = [f32(10.0 * v) for v in good()]
+        for rows, why in (([good(), good(), good()], None), ([good(), half, good()], None), ([good(), more, good()], "more than half of a row's numbers are below zero"),
+                          ([good(), good(), below], "more than half of a row's numbers are below zero"), ([inf, good(), good()], "a number in the table is not finite"),
+                          ([good(), ten, good()], None), ([ten, good(), ten], None), ([good(), good(12.0), good()], "one row's continuum at the mark is more than ten times another's"),
+                          ([good(), flat_row, good()], "the scatter at the mark is 0 in a row"), ([good(), good(), nan], "a number in the table is not finite")):
+            rows = [[f32(v) for v in row] for row in rows]
+            spectrum = a_spectrum(rows, 256)
+            self.assertEqual(why, spectrum.damaged(), why)
+            self.assertEqual(why is not None, damage_of(rows, 256), why)
+            got = spectrum.rule()
+            self.assertEqual(ruled(rows, 256, 0), tuple(got[name] for name in ("word", "step", "rows_with_the_line", "widths", "middle_width", "rows_with_a_trace")), why)
+            self.assertEqual((why, 0 if why else got["step"]), (got["damaged"], got["step"]))
+        # A continuum of nought or below at the mark, in a row that is not mostly below zero: the five numbers about nought, and a level far above elsewhere.
+        low = [f32(-2.0 + i % 5) if 150 <= i <= 360 else f32(1000.0 + i % 5) for i in range(512)]
+        self.assertEqual((0.0, "the continuum at the mark is 0 or below in a row"), (measured(low)[0][256], a_spectrum([good(), low, good()], 256).damaged()))
+        self.assertTrue(damage_of([[f32(v) for v in good()], low, [f32(v) for v in good()]], 256))
+        self.assertEqual(("unsure", 0), tuple(a_spectrum([good(), low, good()], 256).rule()[name] for name in ("word", "step")))
 
     def test_the_widths_at_the_edges_of_the_rule(self):
         # A line whose three widths are known by how it was made: one pixel, and thirteen.
@@ -355,16 +433,22 @@ class MeasureTest(unittest.TestCase):
         for read in (spectrum.continuum, spectrum.scatter, spectrum.peaks, spectrum.line):
             with self.assertRaisesRegex(ValueError, "row 2 holds a number that is not finite"):
                 read(2)
-        with self.assertRaisesRegex(ValueError, "row 2 holds a number that is not finite"):
-            spectrum.rule()
-        self.assertEqual({"marked": self.MARK, "lines": None, "elsewhere": {"star_nights": 29, "with_a_spike_here": 0},
+        # The rule does not raise: such a table is damaged, and that is its step 0.
+        self.assertEqual({"word": "unsure", "step": 0, "damaged": "a number in the table is not finite", "rows_with_the_line": [], "rows_with_a_trace": [],
+                          "widths": [None, None, None], "middle_width": None, "with_a_spike_here": 0}, spectrum.rule())
+        self.assertEqual(("unsure", 0), ruled(rows, self.MARK, 0)[:2])
+        self.assertEqual({"marked": self.MARK, "lines": None, "elsewhere": {"star_nights": 29, "with_a_spike_here": 0}, "damaged": "a number in the table is not finite",
                           "not_measured": "row 2 holds a number that is not finite: the measure is not taken of such a row"}, ozma.measured_of(spectrum))
 
     def test_what_the_command_shows_of_the_measure(self):
         rows = self.rows([(256, 400.0, NARROW)], [], [(255, 420.0, NARROW)])
         spectrum = a_spectrum(rows, self.MARK, 1)
-        self.assertEqual({"marked": 256, "lines": [line_of(rows[0], 256), None, line_of(rows[2], 256)], "elsewhere": {"star_nights": 29, "with_a_spike_here": 1}},
-                         ozma.measured_of(spectrum))
+        self.assertEqual({"marked": 256, "lines": [line_of(rows[0], 256), None, line_of(rows[2], 256)], "elsewhere": {"star_nights": 29, "with_a_spike_here": 1},
+                          "damaged": None}, ozma.measured_of(spectrum))
+        # A damaged table whose rows can all be measured: the lines are shown as they are, and why it is damaged beside them.
+        still = a_spectrum([rows[0], [f32(1000.0)] * 512, rows[2]], self.MARK)
+        self.assertEqual({"marked": 256, "lines": [line_of(rows[0], 256), None, line_of(rows[2], 256)], "elsewhere": {"star_nights": 29, "with_a_spike_here": 0},
+                          "damaged": "the scatter at the mark is 0 in a row"}, ozma.measured_of(still))
         # The word is not among it: the answer is the agent's own.
         self.assertNotIn(spectrum.rule()["word"], json.dumps(ozma.measured_of(spectrum)))
         self.assertEqual(("shape", "rows", "order", "first_pixel", "mjd", "search"), ozma.shown_of(spectrum))
@@ -781,7 +865,8 @@ class CommandTest(Case):
             self.assertEqual((74, "lines", "spectrum"), (got["lease"], got["campaign"], got["unit_format"]))
             self.assertEqual({"id": "sp-00004", "target": "made-004", "metadata": {"exposures": 3, "pixels": WIDTH}, "shape": [3, WIDTH], "rows": NAMES, "order": ORDER,
                               "first_pixel": FIRST, "mjd": told["mjd"], "search": told["search"],
-                              "measure": {"marked": MARK, "lines": [line_of(row, MARK) for row in PLANTED], "elsewhere": {"star_nights": 29, "with_a_spike_here": 0}}},
+                              "measure": {"marked": MARK, "lines": [line_of(row, MARK) for row in PLANTED], "elsewhere": {"star_nights": 29, "with_a_spike_here": 0},
+                                          "damaged": None}},
                              got["unit"])
             self.assertEqual(3, len([line for line in got["unit"]["measure"]["lines"] if line is not None]))
             self.assertEqual({"npy": os.path.join(d, "sp-00004.npy"), "json": os.path.join(d, "sp-00004.json")}, got["files"])
