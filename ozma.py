@@ -71,7 +71,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 COLONY = "https://thecolony.ai"
 

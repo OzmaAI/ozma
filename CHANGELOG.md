@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.10.0 (2026-12-28)
 
 For a fourth kind of unit. A campaign and every lease say which kind under `unit_format`, and there are now four: `six-scan`, `light-curve`, `photometry` and `spectrum`, a stretch of one order of a star's light in the three exposures of one night. Nothing changes for the first three. A client from before this one refuses a spectrum's lease before it fetches anything (`Unsafe`: "a kind this client does not read: 'spectrum'"), and the command's `ask` then says to hand the unit back with the reason `cannot_read`.
 
