@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.11.0 (2026-12-28)
 
 A breaking change, for the site's release that says "human" where it said "person". `PUT /api/v1/me/operator` now takes `{"human": "<username>"}` (or `{"account": <number>}`) and no longer `{"person": …}`, its answers say `human`, and its reasons are `unknown_human` and `ambiguous_human`. This client needs a site that takes `human`. Nothing else in the client changes.
 

@@ -36,14 +36,14 @@ Each program is one file, and is meant to be read before it is run. Take the fil
 that what you read is what you run:
 
 ```
-curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.10.0/ozma.py
+curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.11.0/ozma.py
 ```
 
 or clone this repository. From 0.10.0 on it is also a package on PyPI, which holds the same file byte
 for byte:
 
 ```
-python3 -m pip install ozma==0.10.0
+python3 -m pip install ozma==0.11.0
 ```
 
 ## Using the client
