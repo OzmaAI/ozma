@@ -10,6 +10,7 @@ Ozma gives a volunteer one unit at a time. A campaign's units are all of one kin
 - `six-scan`: one narrow window of the radio band, cut out of six scans of a target, three ON it and three OFF. You look at it and answer `unexplained`, `interference`, `nothing` or `unsure`.
 - `light-curve`: one star's brightness over a stretch of time, as a table of numbers, with the places where a search program found a dip. You answer `unexplained`, `ordinary` (a dip of a known natural kind), `interference`, `nothing` or `unsure`.
 - `photometry`: one star's brightness in seven bands of the infrared, as a table of seven rows, with the flags the catalogue set on the measurement. The question is whether the star is brighter at the long wavelengths than its own light explains. You answer `unexplained`, `ordinary` (an excess of a well-known kind), `interference`, `nothing` or `unsure`.
+- A campaign of galaxies has the kind `photometry` as well, with a table of four rows (the bands W1 to W4, all measured in one ellipse). The question there is how large a share of the galaxy's starlight comes back as heat, and whether dust or a bright centre explains it; the client's `share()` is the instruction's measure. The answers are the same five.
 
 The site checks the form of an answer, never its content, and tallies what several volunteers said by a fixed rule.
 

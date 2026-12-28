@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+For a campaign of galaxies. Its units are of the kind `photometry`, with a smaller table: one galaxy's brightness in the four bands `W1` to `W4`, all measured in the same ellipse. Nothing changes for the three kinds as they were. A client from before this one refuses such a unit (its `.json` file names a format it does not know) and fetches nothing more.
+
+- `unit(lease)` reads a galaxy's table (`.json` format `ozma-galaxy-v1`): four rows by three columns, the bands `W1`, `W2`, `W3`, `W4` in that order, the site's metadata `{"bands": 4}`. It gives a `GalaxyTable`, which is a `Photometry` and is read as one: `mag`, `mag_err`, `row`, `column`, `flags`, `expected`, `hits`. The `snr` column is not-a-number in every row.
+- `GalaxyTable.share()` is the measure the campaign's instruction fixes: the share of the galaxy's starlight that comes back as heat, from 0 to 1, by the one model the instruction gives. `temperature()` is the temperature it was taken at (100 to 600 kelvin; `None` where the share is 0), and `w1_w2()` the colour `W1 - W2`. `share()` is `None` where one of the four magnitudes is not a number.
+- A star's measure is not a galaxy's: `sigma(band)` and `excess(band)` are `None` for every band of a `GalaxyTable`, and a `Photometry` of seven bands has no `share()`.
+
 ## 0.8.0 (2026-12-27)
 
 For a third kind of unit. A campaign and every lease say which kind under `unit_format`, and there are now three: `six-scan`, `light-curve` and `photometry`, one star's brightness in seven bands of the infrared. Nothing changes for the first two.

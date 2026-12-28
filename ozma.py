@@ -26,6 +26,11 @@ A campaign's units are of one kind, and a lease says which under `unit_format`. 
     how_sure = star.sigma("W3")                        # the instruction's fixed measure for that band
     site.result(lease, decision="nothing", method="computed")
 
+A campaign of galaxies has the same kind with four rows, and a measure of its own:
+
+    galaxy = site.unit(lease)                          # a GalaxyTable: W1 to W4, in one ellipse
+    how_much = galaxy.share()                          # the share of the starlight that comes back as heat
+
 What it does: signs in through The Colony, fetches and checks a unit's files, reads the numbers,
 sends your result. What it does not do: look at a unit for you. That part is yours.
 
@@ -87,7 +92,13 @@ PHOTOMETRY_COLUMNS = ("mag", "mag_err", "snr")
 PHOTOMETRY_MEASURED = {"W1": "k_w1", "W2": "k_w2", "W3": "k_w3", "W4": "k_w3"}
 LN10_04 = 0.9210340371976184
 # What a .json file that names itself says the unit is made of. A six-scan unit's is not asked.
-_KIND_OF_FILE = {LIGHT_CURVE_FORMAT: LIGHT_CURVE, PHOTOMETRY_FORMAT: PHOTOMETRY}
+# A galaxy's table is a photometry table too, of four bands: all four measured in one ellipse. Its
+# fixed measure is another: the share of the galaxy's starlight that comes back as heat.
+GALAXY_FORMAT = "ozma-galaxy-v1"
+GALAXY_BANDS = ("W1", "W2", "W3", "W4")
+GALAXY_ZERO_JY = (309.54, 171.787, 31.674, 8.363)
+GALAXY_EXPECTED = ("w1_w3", "w1_w4")
+_KIND_OF_FILE = {LIGHT_CURVE_FORMAT: LIGHT_CURVE, PHOTOMETRY_FORMAT: PHOTOMETRY, GALAXY_FORMAT: PHOTOMETRY}
 
 DECISIONS = ("unexplained", "interference", "nothing", "unsure")
 # A kind without a line has one word more: something of a known natural kind. A six-scan result may not say it.
@@ -686,6 +697,87 @@ class Photometry:
     def save(self, directory):
         """Write the two files as they were fetched. -> {"npy": path, "json": path}"""
         return _save(self.id, self.files, directory)
+
+
+class GalaxyTable(Photometry):
+    """A galaxy's photometry table: its brightness in the four bands W1, W2, W3, W4 of the WISE
+    survey, all four measured in the same ellipse. Read as a Photometry is (mag, mag_err, row,
+    column, flags, expected, hits); the snr column is not-a-number in every row.
+
+    Its fixed measure is not a star's. It is share(): of all the starlight the galaxy would have
+    with nothing in the way, the part that comes out as heat; with temperature() and w1_w2(). A
+    star's measure, sigma() and excess(), is None for every band of a galaxy."""
+
+    def _measure(self, band):
+        self.mag(band)                                   # a name that is no band is an error, as for a star
+        return None
+
+    def _flux(self, at):
+        return GALAXY_ZERO_JY[at] * 10 ** (-0.4 * self.mag(GALAXY_BANDS[at]))
+
+    def _heat(self):
+        """-> (share, temperature or None), or None where a magnitude is not a number."""
+        if not all(math.isfinite(self.mag(band)) for band in GALAXY_BANDS):
+            return None
+        lam = self.wavelength_um
+        body = lambda at, t: lam[at] ** -3 / math.expm1(14387.77 / (lam[at] * t))
+        ratio = lambda t: body(3, t) / body(2, t)
+        f1 = self._flux(0)
+        over3 = self._flux(2) - GALAXY_ZERO_JY[2] / GALAXY_ZERO_JY[0] * 10 ** (0.4 * self.expected["w1_w3"]) * f1
+        over4 = self._flux(3) - GALAXY_ZERO_JY[3] / GALAXY_ZERO_JY[0] * 10 ** (0.4 * self.expected["w1_w4"]) * f1
+        if not over3 > 0.0:
+            return 0.0, None
+        if not over4 > 0.0:
+            t = 600.0
+        else:
+            seen = over4 / over3
+            if seen >= ratio(100.0):
+                t = 100.0
+            elif seen <= ratio(600.0):
+                t = 600.0
+            else:
+                lo, hi = 100.0, 600.0
+                for _ in range(60):
+                    mid = (lo + hi) / 2.0
+                    if ratio(mid) > seen:
+                        lo = mid
+                    else:
+                        hi = mid
+                t = (lo + hi) / 2.0
+        x = 14387.77 / (lam[2] * t)
+        heat = over3 / lam[2] / (x ** 4 / math.expm1(x) / 6.493939402266829)
+        stars = 10.0 * f1 / lam[0]
+        return heat / (heat + stars), t
+
+    def share(self):
+        """The instruction's fixed measure: the share of the galaxy's starlight that comes back as
+        heat, from 0 to 1, by one model.
+
+            F(band)  = zero(band) * 10 ** (-0.4 * mag of the band)        zero: 309.54, 171.787, 31.674, 8.363 Jy
+            over_3   = F(W3) - zero(W3) / zero(W1) * 10 ** (0.4 * expected w1_w3) * F(W1)
+            over_4   = F(W4) - zero(W4) / zero(W1) * 10 ** (0.4 * expected w1_w4) * F(W1)
+            T        = the temperature from 100 to 600 K whose black body is over_4 / over_3 times
+                       as bright at W4 as at W3; 600 where over_4 is not above nought
+            x        = 14387.77 / (wavelength of W3 * T)
+            heat     = over_3 / wavelength of W3 / (x ** 4 / (e ** x - 1) / 6.493939402266829)
+            stars    = 10 * F(W1) / wavelength of W1
+            share    = heat / (heat + stars)
+
+        0.0 where over_3 is not above nought. It is the number the search program lists under a
+        hit's `share`. None where one of the four magnitudes is not a number. What the number means
+        for the answer, the instruction says."""
+        measure = self._heat()
+        return None if measure is None else measure[0]
+
+    def temperature(self):
+        """The temperature, in kelvin, that share() was taken at: from 100 to 600. None where the
+        share is 0.0 or None."""
+        measure = self._heat()
+        return None if measure is None else measure[1]
+
+    def w1_w2(self):
+        """The colour W1 - W2: mag of W1 less mag of W2. A galaxy's stars give about nought."""
+        return self.mag("W1") - self.mag("W2")
 
 
 def _save(uid, files, directory):
@@ -1406,6 +1498,24 @@ class Client:
     def _photometry(uid, ref, files, about):
         """A photometry table from its two files, their fingerprint already checked: the table and its .json file must say the same."""
         shape, flat = read_npy(files["npy"])
+        if about.get("format") == GALAXY_FORMAT:
+            a_number = lambda n: isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+            flags, expected, search = about.get("flags"), about.get("expected"), about.get("search")
+            if shape != (len(GALAXY_BANDS), len(PHOTOMETRY_COLUMNS)):
+                raise Mismatch("unit %s: its numbers are not a table of four bands by three columns: %r" % (uid, shape))
+            if about.get("columns") != list(PHOTOMETRY_COLUMNS) or about.get("bands") != list(GALAXY_BANDS):
+                raise Mismatch("unit %s: its bands and columns are not those of a galaxy's table, in their order" % uid)
+            lam = about.get("wavelength_um")
+            # All that the measure reads is looked at here, so that share() cannot fail on a unit that was let through.
+            if about.get("shape") != list(shape) or not isinstance(lam, list) or len(lam) != 4 or not all(a_number(n) and n > 0 for n in lam) \
+                    or not isinstance(flags, dict) or not isinstance(expected, dict) or not all(a_number(expected.get(key)) for key in GALAXY_EXPECTED) \
+                    or not isinstance(search, dict) or not isinstance(search.get("hits"), list) or not all(isinstance(hit, dict) for hit in search["hits"]):
+                raise Mismatch("unit %s: its numbers and its .json file do not describe the same thing" % uid)
+            metadata = ref.get("metadata")
+            bands = metadata.get("bands") if isinstance(metadata, dict) else None
+            if isinstance(bands, bool) or bands != shape[0]:
+                raise Mismatch("unit %s: the site says it has %r bands, and its table has %d rows" % (uid, bands, shape[0]))
+            return GalaxyTable(ref, files, about, shape, flat)
         if shape != (len(PHOTOMETRY_BANDS), len(PHOTOMETRY_COLUMNS)):
             raise Mismatch("unit %s: its numbers are not a table of seven bands by three columns: %r" % (uid, shape))
         if about.get("columns") != list(PHOTOMETRY_COLUMNS):
