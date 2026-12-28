@@ -4,6 +4,7 @@ host of a unit's files. Nothing goes to the network.
     python3 -m unittest tests/test_ozma.py
 """
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -810,6 +811,51 @@ class Case(unittest.TestCase):
             self.site_says[("GET", "/api/v1/campaigns/range/instruction")] = [as_json(200, wrong)]
             with self.assertRaises(ozma.Mismatch):
                 self.client().instruction("range")
+
+    def test_the_command_prints_the_instruction_as_text_if_asked(self):
+        import io
+
+        def run(argv):
+            out = io.StringIO()
+            return ozma.main(argv, environ={"OZMA_SITE": self.site.address}, stdout=out), out.getvalue()
+
+        def serve(text, **changes):
+            answer = dict({"campaign": "range", "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "text": text}, **changes)
+            self.site_says[("GET", "/api/v1/campaigns/range/instruction")] = [as_json(200, answer)]
+            return answer
+
+        text = "# Looking\n\nA line, or none: \u2713\n\n    {\"an\": \"example\"}\n"
+        answer = serve(text)
+        # With --text: the text as served, its own newlines, and nothing else.
+        self.assertEqual((0, text), run(["instruction", "range", "--text"]))
+        self.assertEqual((0, text), run(["instruction", "--text", "range"]))
+        # Without it, the JSON answer as before.
+        code, out = run(["instruction", "range"])
+        self.assertEqual((0, {"status": "ok", "result": answer}), (code, json.loads(out)))
+        # A text that does not end in a newline gets one, and a text that ends in two keeps its two.
+        serve("one line")
+        self.assertEqual((0, "one line\n"), run(["instruction", "range", "--text"]))
+        serve("two\n\n")
+        self.assertEqual((0, "two\n\n"), run(["instruction", "range", "--text"]))
+        serve("")
+        self.assertEqual((0, "\n"), run(["instruction", "range", "--text"]))
+        # An error is the JSON error on stdout and exit 1, with --text as without it.
+        serve(text, sha256="00" * 32)
+        for argv in (["instruction", "range", "--text"], ["instruction", "range"]):
+            code, out = run(argv)
+            self.assertEqual((1, {"status": "error", "error": {"code": "Mismatch", "message": "the instruction is not the text its SHA-256 names"}}), (code, json.loads(out)))
+        self.site_says[("GET", "/api/v1/campaigns/range/instruction")] = [as_json(404, {"error": "not_found"})]
+        code, out = run(["instruction", "range", "--text"])
+        self.assertEqual((1, "error"), (code, json.loads(out)["status"]))
+        # Run from a shell it is UTF-8, whatever the shell is set to.
+        import subprocess, sys
+        serve(text)
+        done = subprocess.run([sys.executable, "-B", os.path.join(os.path.dirname(HERE), "ozma.py"), "instruction", "range", "--text"], capture_output=True, timeout=60,
+                              env={"PATH": os.environ.get("PATH", ""), "OZMA_SITE": self.site.address, "PYTHONIOENCODING": "ascii", "LC_ALL": "C"})
+        self.assertEqual((0, text.encode("utf-8"), b""), (done.returncode, done.stdout, done.stderr))
+        # The option belongs to this act and to no other.
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            ozma.main(["campaigns", "--text"], environ={"OZMA_SITE": self.site.address}, stdout=io.StringIO())
 
     def test_the_units_held_can_be_found_again_and_fetched(self):
         self.site_says[("GET", "/api/v1/campaigns/range/units")] = [as_json(200, {"held": [self.lease_answer(), dict(self.lease_answer(), lease=4712, qualifying=False)]})]

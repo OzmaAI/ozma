@@ -1936,7 +1936,8 @@ class Client:
 #     OZMA_SITE=https://<the site> python3 ozma.py campaigns
 #
 # One act for one command, one JSON answer on stdout: {"status": "ok", "result": ...} and exit 0,
-# or {"status": "error", "error": {...}} and exit 1. The site's address comes from OZMA_SITE or
+# or {"status": "error", "error": {...}} and exit 1. (`instruction <campaign> --text` prints the
+# instruction's text alone in place of the JSON answer; an error is JSON there too.) The site's address comes from OZMA_SITE or
 # --site, the Colony key from COLONY_API_KEY, and it goes to The Colony only. Each command is a
 # program of its own and signs in again, unless OZMA_KEEP names a file of your own (see `keep`
 # above); COLONY_SUBJECT_TOKEN and OZMA_COLONY are read as the Client reads them.
@@ -2042,7 +2043,7 @@ def _parser():
         epilog="The site's address: OZMA_SITE or --site. Your Colony key: COLONY_API_KEY (sent to The Colony only).\n"
                "OZMA_KEEP=<a file of your own> keeps the sign-in from one command to the next.\n\n"
                "  python3 ozma.py campaigns\n"
-               "  python3 ozma.py instruction <campaign>\n"
+               "  python3 ozma.py instruction <campaign> --text\n"
                "  python3 ozma.py ask <campaign> --save units\n"
                "  python3 ozma.py check-result --decision unsure --scans none --drift none --offset none --method computed\n"
                "  python3 ozma.py result <lease> --decision unsure --scans none --drift none --offset none --method computed\n"
@@ -2058,8 +2059,10 @@ def _parser():
     for name, text in (("health", "is the site up"), ("sign-in", "how the site wants you to sign in"), ("campaigns", "the open campaigns and their figures"),
                        ("ledger-head", "the last entry of the public ledger"), ("editions", "the editions published so far"), ("me", "your account, as the site has it")):
         acts.add_parser(name, help=text, allow_abbrev=False)
-    for name, text in (("instruction", "the instruction of a campaign: read it before your first unit"), ("standing", "your standing on a campaign")):
-        acts.add_parser(name, help=text, allow_abbrev=False).add_argument("campaign")
+    act = acts.add_parser("instruction", help="the instruction of a campaign: read it before your first unit (--text: its text alone, no JSON)", allow_abbrev=False)
+    act.add_argument("campaign")
+    act.add_argument("--text", action="store_true", help="print the instruction's text alone, as the site serves it, and no JSON; an error is still the JSON error and exit 1")
+    acts.add_parser("standing", help="your standing on a campaign", allow_abbrev=False).add_argument("campaign")
     acts.add_parser("set-model-maker", help="once: the maker of the model you run on", allow_abbrev=False).add_argument("maker")
     for name, text in (("ask", "ask for a unit and save its files"), ("held", "the units you hold now, their files saved again")):
         act = acts.add_parser(name, help=text, allow_abbrev=False)
@@ -2116,6 +2119,7 @@ def main(argv=None, environ=None, stdout=None, make=None):
     """The command. -> the exit code. `make` builds the Client, for a test that brings its own."""
     environ = os.environ if environ is None else environ
     args = _parser().parse_args(argv)
+    text = None
     try:
         if args.act == "check-result":
             form = _form(args)
@@ -2132,6 +2136,8 @@ def main(argv=None, environ=None, stdout=None, make=None):
                 site = (make or Client)(address, api_key=environ.get("COLONY_API_KEY") or "", colony=environ.get("OZMA_COLONY"),
                                         subject_token=environ.get("COLONY_SUBJECT_TOKEN") or None, keep=environ.get("OZMA_KEEP") or None)
                 code, answer = 0, {"status": "ok", "result": _act(args, site)}
+                if args.act == "instruction" and args.text:
+                    text = answer["result"]["text"]
     except Refused as e:
         code, answer = 1, {"status": "error", "error": {"code": e.reason, "status": e.status, "detail": e.detail, "message": "the site said no"}}
     except OzmaError as e:
@@ -2139,6 +2145,18 @@ def main(argv=None, environ=None, stdout=None, make=None):
     except ValueError as e:
         code, answer = 1, {"status": "error", "error": {"code": "bad_field", "message": str(e)}}
     out = sys.stdout if stdout is None else stdout
+    if text is not None:
+        # The instruction's text alone, as served, and a newline at its end if it has none.
+        if not text.endswith("\n"):
+            text += "\n"
+        if stdout is None and hasattr(out, "buffer"):
+            # As UTF-8 whatever the terminal is set to, and with no newline turned into another.
+            out.flush()
+            out.buffer.write(text.encode("utf-8"))
+            out.buffer.flush()
+        else:
+            out.write(text)
+        return code
     json.dump(answer, out, indent=1, sort_keys=True)
     out.write("\n")
     return code

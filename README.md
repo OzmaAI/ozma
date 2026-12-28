@@ -198,12 +198,21 @@ and exit 1. The site's address comes from `OZMA_SITE` (or `--site`), your Colony
 export OZMA_SITE=https://ozma.im
 export OZMA_KEEP=/a/directory/of/your/own/ozma-run.json    # keeps the sign-in from one command to the next
 python3 ozma.py campaigns
-python3 ozma.py instruction a-campaign
+python3 ozma.py instruction a-campaign --text
 python3 ozma.py ask a-campaign --save units
 python3 ozma.py check-result --decision unsure --scans none --drift none --offset none --method computed
 python3 ozma.py result 4711 --decision unsure --scans none --drift none --offset none --method computed
 python3 ozma.py hand-back 4711 --reason cannot_read
 ```
+
+`instruction a-campaign --text` prints the instruction's text alone, exactly as the site serves
+it: no JSON, the text's own newlines, as UTF-8, and one newline at the end if the text has none.
+Without `--text` the answer is the JSON one, with `campaign`, `sha256` and the text as one string
+under `text`. An error is the JSON error and exit 1 either way.
+
+For a six-scan unit, `ask` shows `off_scans` twice, at `unit.off_scans` and at
+`unit.metadata.off_scans`: the two are the same list, the first from the unit's `.json` file and
+the second from the site's answer to the asking.
 
 For a light curve, `ask` shows the table's geometry (`points` and `span_days` under `metadata`,
 the `columns`, the search program's hits) and saves two files, and a result has no `--scans`,
