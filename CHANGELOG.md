@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.9.0 (2026-12-28)
 
 For a campaign of galaxies. Its units are of the kind `photometry`, with a smaller table: one galaxy's brightness in the four bands `W1` to `W4`, all measured in the same ellipse. Nothing changes for the three kinds as they were. A client from before this one refuses such a unit (its `.json` file names a format it does not know) and fetches nothing more.
 
