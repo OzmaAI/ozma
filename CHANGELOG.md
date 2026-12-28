@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.12.0 (2026-12-28)
 
 - The command's `instruction` takes `--text`: `python3 ozma.py instruction <campaign> --text` prints the instruction's text alone, exactly as the site serves it (no JSON, the text's own newlines, as UTF-8, and one newline at the end if the text has none), and exits 0. An error is still the JSON error on stdout and exit 1. Without `--text` nothing changes, and the skill's `instruction` is as it was: it answers in JSON.
 - The README says that `ask` shows a six-scan unit's `off_scans` twice, at `unit.off_scans` (from the unit's `.json` file) and at `unit.metadata.off_scans` (from the site's answer to the asking), and that the two are the same list. Nothing in the answer changes.
