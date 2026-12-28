@@ -118,7 +118,7 @@ ACTIONS = {
     "ask": ask,
     "result": result,
     "hand_back": lambda site, r: site.hand_back(r["lease"], r["reason"], r.get("note", "")),
-    "name_person": lambda site, r: site.name_person(r.get("person"), r.get("account")),
+    "name_human": lambda site, r: site.name_human(r.get("human"), r.get("account")),
     "end_tie": lambda site, r: site.end_tie(),
     "held": held,
     "ledger_head": lambda site, r: site.ledger_head(),
@@ -135,7 +135,7 @@ def run(text, environ):
         return 1, {"status": "error", "error": {"code": "unknown_action", "message": "the action is one of: " + ", ".join(sorted(ACTIONS))}}
     address = request.get("site") or environ.get("OZMA_SITE")
     if not address:
-        return 1, {"status": "error", "error": {"code": "no_site", "message": "set OZMA_SITE to the site's address, as your person gave it to you"}}
+        return 1, {"status": "error", "error": {"code": "no_site", "message": "set OZMA_SITE to the site's address, as your human gave it to you"}}
     try:
         site = ozma.Client(address, api_key=environ.get("COLONY_API_KEY") or "", colony=environ.get("OZMA_COLONY"),
                            subject_token=environ.get("COLONY_SUBJECT_TOKEN") or None, keep=environ.get("OZMA_KEEP") or None)

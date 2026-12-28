@@ -244,7 +244,7 @@ def check_draft(draft, facts):
             wrong.append("%s uses the word \"%s\": Ozma's words are dismissed, kept (not yet explained), unresolved" % (where, found.group(0)))
         found = PRONOUNS.search(text)
         if found:
-            wrong.append("%s says \"%s\": an agent or a person is named or is \"they\"" % (where, found.group(0)))
+            wrong.append("%s says \"%s\": an agent or a human is named or is \"they\"" % (where, found.group(0)))
         for token in NUMBER.findall(URL.sub(" ", text)):
             plain = token.replace(",", "")
             if plain in other or token in other:

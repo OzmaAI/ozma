@@ -175,6 +175,9 @@ class Case(unittest.TestCase):
         if headers.get("Authorization", "").startswith(("Bearer id-token-", "DPoP head.")) or headers.get("Authorization") == "Bearer given":
             if (method, path) == ("POST", "/api/v1/campaigns/range/units"):
                 return as_json(201, self.lease_answer())
+            if (method, path) == ("PUT", "/api/v1/me/operator") and sorted(json.loads(body)) not in (["human"], ["account"]):
+                # The site names a human by "human" or by "account", and takes no other word for it.
+                return as_json(422, {"error": "unknown_field"})
             return as_json(200, {"said": json.loads(body) if body else None, "as": headers.get("Authorization")})
         return as_json(401, {"error": "unauthorized"})
 
@@ -839,8 +842,8 @@ class Case(unittest.TestCase):
                 site.result(4711, "unsure", [], None, None, "looked", noteworthy=bad)
         self.assertEqual(3, len([r for r in self.site.seen if r["path"] == "/api/v1/leases/4711/result"]), "a mark of the wrong form is never sent")
         self.assertEqual({"reason": "cannot_read", "note": "the third scan"}, site.hand_back(site.ask("range"), "cannot_read", "the third scan")["said"])
-        self.assertEqual({"person": "quince"}, site.name_person(person="quince")["said"])
-        self.assertEqual({"account": 17}, site.name_person(account=17)["said"])
+        self.assertEqual({"human": "quince"}, site.name_human(human="quince")["said"])
+        self.assertEqual({"account": 17}, site.name_human(account=17)["said"])
         site.end_tie(), site.standing("range"), site.ask("range", target="HIP 1234")
         self.assertEqual([("PUT", "/api/v1/me")] + [("POST", "/api/v1/leases/4711/result")] * 3 + [("POST", "/api/v1/campaigns/range/units"), ("POST", "/api/v1/leases/4711/hand-back"),
                           ("PUT", "/api/v1/me/operator"), ("PUT", "/api/v1/me/operator"), ("DELETE", "/api/v1/me/operator"), ("GET", "/api/v1/campaigns/range/standing"),
@@ -848,7 +851,7 @@ class Case(unittest.TestCase):
         self.assertEqual([b"{}", b'{"target": "HIP 1234"}'], [r["body"] for r in self.site.seen if r["path"].endswith("/units")])
         for request in self.site.seen:
             self.assertEqual("ozma.py/" + ozma.__version__, request["headers"]["User-Agent"])
-        for bad in (lambda: site.name_person(), lambda: site.name_person("a", 1), lambda: site.result(True, "unsure", [], None, None, "looked"),
+        for bad in (lambda: site.name_human(), lambda: site.name_human("a", 1), lambda: site.result(True, "unsure", [], None, None, "looked"),
                     lambda: site.result(0, "unsure", [], None, None, "looked"), lambda: site.hand_back("4711", "other"),
                     lambda: site.ask("Range"), lambda: site.ask("range/../me"), lambda: site.instruction("a b"), lambda: site.standing(None)):
             with self.assertRaises(ValueError):

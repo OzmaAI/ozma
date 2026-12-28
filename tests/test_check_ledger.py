@@ -455,7 +455,7 @@ class PublishedEditionTest(unittest.TestCase):
                 self.assertIn(said, message)
 
     def test_a_name_is_not_a_figure(self):
-        # Names are the edition's own statement: an account may change its name, and a person
+        # Names are the edition's own statement: an account may change its name, and a human
         # chooses the name they are credited under.
         changed = put(put(self.edition, ("volunteers", 0, "username"), "renamed"), ("volunteers", 0, "operator"), None)
         self.assertTrue(cl.check_figures(changed, self.private)[0])

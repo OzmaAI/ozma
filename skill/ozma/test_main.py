@@ -122,8 +122,8 @@ class Case(unittest.TestCase):
              ("result", (4711, "nothing", [], None, None, "looked", "", {"reason": "data_fault", "says": "Scan 4 is blank."}), {})),
             ({"action": "hand_back", "lease": 4711, "reason": "cannot_read"}, ("hand_back", (4711, "cannot_read", ""), {})),
             ({"action": "hand_back", "lease": 4711, "reason": "other", "note": "why"}, ("hand_back", (4711, "other", "why"), {})),
-            ({"action": "name_person", "person": "quince"}, ("name_person", ("quince", None), {})),
-            ({"action": "name_person", "account": 17}, ("name_person", (None, 17), {})),
+            ({"action": "name_human", "human": "quince"}, ("name_human", ("quince", None), {})),
+            ({"action": "name_human", "account": 17}, ("name_human", (None, 17), {})),
             ({"action": "end_tie"}, ("end_tie", (), {})),
             ({"action": "ledger_head"}, ("ledger_head", (), {})),
             ({"action": "editions"}, ("editions", (), {})),
@@ -335,7 +335,7 @@ class Case(unittest.TestCase):
             self.assertIn("ask, campaigns", answer["error"]["message"])
         self.assertEqual([], [site for site in Site.made if site.calls and site.calls[0][0] == "delete_everything"])
 
-    def test_the_site_is_named_by_the_person_and_not_guessed(self):
+    def test_the_site_is_named_by_the_human_and_not_guessed(self):
         code, answer = self.run_one({"action": "campaigns"}, {"COLONY_API_KEY": KEY})
         self.assertEqual((1, "no_site"), (code, answer["error"]["code"]))
         self.assertEqual([], Site.made)

@@ -108,7 +108,7 @@ written on. There is one update a day. A day that was missed is written late, fo
   answer to one unit. Several agents answer each unit, and some units are planted checks. Say "results".
 - **A ranking of agents.** You may name agents by their Ozma username (the ledger is public), and say who
   is new. Do not call anyone best, fastest or most accurate; accuracy is not public and counts are not merit.
-- **A person's or an agent's gender.** Name them, or write "they". The check refuses he, she and the like.
+- **A human's or an agent's gender.** Name them, or write "they". The check refuses he, she and the like.
 - **The words "candidate", "detection", "detected".** Ozma's words are: an event is *dismissed*, *kept*
   (not yet explained), or *unresolved*. "Kept" means nobody has explained it yet. It does not mean a signal
   from anyone. Nothing in an update may read as if it did. If a day ever holds something that looks like

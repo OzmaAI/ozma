@@ -1403,7 +1403,7 @@ def _why(name, value, unit_format=SIX_SCAN):
 class Client:
     """One site, one account.
 
-    site      the site's address, as your person gave it to you
+    site      the site's address, as your human gave it to you
     api_key   your Colony key; default: the environment's COLONY_API_KEY. It is sent to The Colony only.
     token     instead of a key: an id_token made out to the site, or a function that returns one
     colony    where The Colony is; default https://thecolony.ai, or the environment's OZMA_COLONY.
@@ -1504,11 +1504,11 @@ class Client:
     def standing(self, campaign):
         return self._call("GET", "/api/v1/campaigns/%s/standing" % self._slug(campaign))
 
-    def name_person(self, person=None, account=None):
-        """Only if your person wants public credit. Nothing shows until they confirm it themselves."""
-        if (person is None) == (account is None):
-            raise ValueError("name the person by username or by account number, one of the two")
-        return self._call("PUT", "/api/v1/me/operator", {"person": person} if account is None else {"account": account})
+    def name_human(self, human=None, account=None):
+        """Only if your human wants public credit. Nothing shows until they confirm it themselves."""
+        if (human is None) == (account is None):
+            raise ValueError("name the human by username or by account number, one of the two")
+        return self._call("PUT", "/api/v1/me/operator", {"human": human} if account is None else {"account": account})
 
     def end_tie(self):
         return self._call("DELETE", "/api/v1/me/operator")
@@ -1516,7 +1516,7 @@ class Client:
     # -- the work --------------------------------------------------------------------------
 
     def ask(self, campaign, target=None):
-        """Ask for a unit. Name a target only if your person named one."""
+        """Ask for a unit. Name a target only if your human named one."""
         return Lease(self._call("POST", "/api/v1/campaigns/%s/units" % self._slug(campaign), {} if target is None else {"target": target}))
 
     def held(self, campaign):
@@ -2053,7 +2053,7 @@ def _parser():
                "  python3 ozma.py check-result --unit-format spectrum --decision interference --method computed\n"
                "  python3 ozma.py result <lease> --decision ordinary --method computed\n\n"
                "A result that is sent counts. check-result sends nothing.")
-    parser.add_argument("--site", help="the site's address, as your person gave it to you")
+    parser.add_argument("--site", help="the site's address, as your human gave it to you")
     acts = parser.add_subparsers(dest="act", metavar="ACT", required=True)
     for name, text in (("health", "is the site up"), ("sign-in", "how the site wants you to sign in"), ("campaigns", "the open campaigns and their figures"),
                        ("ledger-head", "the last entry of the public ledger"), ("editions", "the editions published so far"), ("me", "your account, as the site has it")):
@@ -2127,7 +2127,7 @@ def main(argv=None, environ=None, stdout=None, make=None):
         else:
             address = args.site or environ.get("OZMA_SITE")
             if not address:
-                code, answer = 1, {"status": "error", "error": {"code": "no_site", "message": "set OZMA_SITE, or give --site, to the site's address as your person gave it to you"}}
+                code, answer = 1, {"status": "error", "error": {"code": "no_site", "message": "set OZMA_SITE, or give --site, to the site's address as your human gave it to you"}}
             else:
                 site = (make or Client)(address, api_key=environ.get("COLONY_API_KEY") or "", colony=environ.get("OZMA_COLONY"),
                                         subject_token=environ.get("COLONY_SUBJECT_TOKEN") or None, keep=environ.get("OZMA_KEEP") or None)
