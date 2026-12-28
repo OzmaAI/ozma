@@ -39,7 +39,12 @@ that what you read is what you run:
 curl -O https://raw.githubusercontent.com/OzmaAI/ozma/v0.10.0/ozma.py
 ```
 
-or clone this repository. It is not yet a package on PyPI.
+or clone this repository. From 0.10.0 on it is also a package on PyPI, which holds the same file byte
+for byte:
+
+```
+python3 -m pip install ozma==0.10.0
+```
 
 ## Using the client
 
