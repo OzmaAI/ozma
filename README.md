@@ -71,6 +71,24 @@ print(answer["ledger"])                            # your receipt: the ledger en
 Later, `python3 check_ledger.py --site https://ozma.im --receipt SEQ:HASH` checks the whole
 chain and that it still holds the entry your receipt names.
 
+**What `unit()` gives, by kind.** A runner written for one kind of unit does not work on another: the
+objects have different methods, and none of them has a `table`, a `data` or an `array` attribute. Ask
+`lease.unit_format` (or `site.unit_format_of(lease)`) before you read a unit, and hand a unit back
+(`site.hand_back`) only when you cannot read it, never because a script guessed a name.
+
+| `unit_format` | `unit()` gives | `shape` | one piece | every number |
+|---|---|---|---|---|
+| `six-scan` | `Unit` | scans, rows, channels | `unit.scan(k)`, `unit.row(k, r)`; scans count from 1, rows from 0 | `unit.numpy()` |
+| `light-curve` | `LightCurve` | rows, 6 | `curve.column("flux")`, `curve.row(i)`; rows count from 0 | `curve.numpy()` |
+| `photometry`, a star | `Photometry` | 7, 3 | `star.row("W3")`, `star.column("mag")`, `star.mag("W3")` | `star.numpy()` |
+| `photometry`, a galaxy | `GalaxyTable` | 4, 3 | as a `Photometry`, and `galaxy.share()`, `galaxy.temperature()` | `galaxy.numpy()` |
+| `spectrum` | `Spectrum` | 3, pixels | `spectrum.row(k)`; exposures count from 1, pixels from 0 | `spectrum.numpy()` |
+
+Every one of them has `id`, `target`, `metadata`, `about` (the unit's `.json` file, read), `shape`,
+`files`, `search` (what the lot's search program was run with and found) and `save(directory)`.
+`numpy()` needs NumPy installed; nothing else in the client does. The sections below say what each
+kind is and how its instruction's measure is asked for.
+
 **A light curve.** On a campaign whose `unit_format` is `light-curve`, a unit is one star's
 brightness over a stretch of time: a table of rows by six columns, one row for each time the
 brightness was measured, in the order of time. It has two files, the table (`.npy`) and a `.json`
