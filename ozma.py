@@ -38,6 +38,13 @@ night, as a table of three rows:
     line = spectrum.line(1)                            # the instruction's fixed measure: the line at the mark
     site.result(lease, decision="interference", method="computed")
 
+A campaign may have the same kind with another table: a stretch of one spectrum that several
+exposures were added into, as six rows (the wavelengths, the light, its uncertainty, a model of it,
+the width of a line, the flagged pixels):
+
+    spectrum = site.unit(lease)                        # a SpectrumFit: the two files, fetched and checked
+    light = spectrum.row("flux")                       # one number a pixel; spectrum.marked() is the marked pixel
+
 What it does: signs in through The Colony, fetches and checks a unit's files, reads the numbers,
 sends your result. What it does not do: look at a unit for you. That part is yours.
 
@@ -86,7 +93,8 @@ UNIT_FORMATS = (SIX_SCAN, LIGHT_CURVE, PHOTOMETRY, SPECTRUM)
 # The kinds without a line: a table of numbers in two files, with no picture, and a result that has
 # none of the three fields that measure a line. Every kind but the first is one. A light curve and a
 # photometry table are never read by reference. A spectrum is, when its .json file names a `source`:
-# its table is then built from the archive's bytes. One without has its table on the site.
+# its table is then built from the archive's bytes. One without has its table on the site. (A spectrum
+# of the second table, six rows of one added spectrum, is never read by reference either.)
 NO_LINE_FORMATS = (LIGHT_CURVE, PHOTOMETRY, SPECTRUM)
 # A light curve's .json file names itself so, and its table has these six columns, in this order.
 LIGHT_CURVE_FORMAT = "ozma-lightcurve-v1"
@@ -113,13 +121,19 @@ SPECTRUM_FORMAT = "ozma-spectrum-v1"
 SPECTRUM_SOURCE_FORMAT = "ozma-fits-rows-v1"
 SPECTRUM_ROWS = ("exposure 1", "exposure 2", "exposure 3")
 SPECTRUM_PIXELS = (64, 4608)
+# A spectrum that several exposures were added into is a spectrum too, with another table: its .json
+# file names itself so, and its table has these six rows, each of an odd number of pixels in the same
+# range. The site's metadata says `exposures` 1 for it: one added spectrum. It is never read by reference.
+SPECTRUM_FIT_FORMAT = "ozma-spectrum-fit-v1"
+SPECTRUM_FIT_ROWS = ("wavelength", "flux", "sigma", "model", "line_width", "flagged")
 # The fixed measure of a spectrum: the continuum under a pixel is the median of the pixels up to this
 # many away on either side, the scatter at a pixel 1.4826 times the median of what is left within
 # this many; a peak stands this many scatters above the continuum; the line is the strongest peak
 # that reaches within this many pixels of the mark; and a row without the line has a trace of it
 # where a pixel that near stands this many scatters above the continuum.
 SPECTRUM_CONTINUUM_REACH, SPECTRUM_SCATTER_REACH, SPECTRUM_THRESHOLD, SPECTRUM_NEAR, SPECTRUM_TRACE = 50, 200, 6, 3, 4
-_KIND_OF_FILE = {LIGHT_CURVE_FORMAT: LIGHT_CURVE, PHOTOMETRY_FORMAT: PHOTOMETRY, GALAXY_FORMAT: PHOTOMETRY, SPECTRUM_FORMAT: SPECTRUM}
+_KIND_OF_FILE = {LIGHT_CURVE_FORMAT: LIGHT_CURVE, PHOTOMETRY_FORMAT: PHOTOMETRY, GALAXY_FORMAT: PHOTOMETRY, SPECTRUM_FORMAT: SPECTRUM,
+                 SPECTRUM_FIT_FORMAT: SPECTRUM}
 
 DECISIONS = ("unexplained", "interference", "nothing", "unsure")
 # A kind without a line has one word more: something of a known natural kind. A six-scan result may not say it.
@@ -995,6 +1009,69 @@ class Spectrum:
         return _save(self.id, self.files, directory)
 
 
+class SpectrumFit:
+    """A spectrum's two files, read, where the spectrum is one that several exposures were added
+    into: a stretch of it as a table of six rows by `pixels` numbers. The rows have names and are
+    asked for by them (`row_names`, in the table's order):
+
+        wavelength   where each pixel lies in the spectrum
+        flux         the light at each pixel
+        sigma        the uncertainty of that light
+        model        a model of the light, fitted to the spectrum
+        line_width   how wide a line is at each pixel
+        flagged      which pixels are flagged
+
+    What each number is exactly, its units and the measure to take, the campaign's instruction
+    says. Pixels are counted from 0 inside the stretch. `centre` is the pixel the stretch was cut
+    round, `velocity_km_s` the velocity the .json file gives, and `exposures` how many exposures
+    were added together (the site's metadata says `exposures` 1 for such a unit: one added
+    spectrum). marked() is the pixel of the search program's first hit, the place the unit is
+    about; elsewhere() is what the lot's search read in other stars; `others` are the numbers the
+    search lists beside its hits, which may be none. There is no picture, and such a unit is never
+    read by reference.
+
+    This client takes no measure of it and applies no rule to it: the fixed measure and the rule
+    of a Spectrum are of three exposures, and this table has one row of light. The answer you
+    send is your own."""
+
+    def __init__(self, ref, files, about, shape, flat):
+        self.id, self.target, self.metadata = ref["id"], ref.get("target"), ref.get("metadata", {})
+        self.files, self.about, self.shape, self._flat = files, about, shape, flat
+        self.pixels = shape[1]
+        self.row_names = list(about["rows"])
+        self.centre, self.velocity_km_s, self.exposures = about["centre"], about["velocity_km_s"], about["exposures"]
+        # What the search program was run with, where it had a hit (the first is the marked place), what it read in other stars, and its other numbers.
+        self.search = about["search"]
+        self.hits = list(self.search["hits"])
+        self.others = list(self.search["others"])
+
+    def row(self, name):
+        """The numbers of one row by its name ("wavelength", "flux", "sigma", "model", "line_width" or "flagged"): one a pixel."""
+        if not isinstance(name, str) or name not in self.row_names:
+            raise KeyError("no row %r: the rows are %s" % (name, ", ".join(self.row_names)))
+        at = self.row_names.index(name) * self.pixels
+        return [float(x) for x in self._flat[at:at + self.pixels]]
+
+    def marked(self):
+        """The marked place, the one the unit is about: the pixel of the search program's first hit."""
+        return self.hits[0]["pixel"]
+
+    def elsewhere(self):
+        """What the lot's search read in other stars: {"stars": how many others it read,
+        "with_an_excess_here": how many of them have an excess at this place}."""
+        there = self.search["elsewhere"]
+        return {"stars": there["stars"], "with_an_excess_here": there["with_an_excess_here"]}
+
+    def numpy(self):
+        """The same numbers as a NumPy array of the six rows by pixels, if NumPy is installed."""
+        import numpy
+        return numpy.array(self._flat, dtype=numpy.float32).reshape(self.shape)
+
+    def save(self, directory):
+        """Write the two files as they were fetched. -> {"npy": path, "json": path}"""
+        return _save(self.id, self.files, directory)
+
+
 def _save(uid, files, directory):
     os.makedirs(directory, exist_ok=True)
     paths = {}
@@ -1539,8 +1616,11 @@ class Client:
         host; such a unit is never read by reference and has no picture. A spectrum ("spectrum")
         is a Spectrum, of two files and no picture as well. Its table is on the site's host, or,
         where its .json file names a `source`, is read by reference: three ranges of the
-        archive's files, which takes a second or two. The lease and the .json file must name the
-        same kind.
+        archive's files, which takes a second or two. A spectrum of the second table (its .json
+        file's format is "ozma-spectrum-fit-v1": six rows of one spectrum that several exposures
+        were added into) is a SpectrumFit: two files on the site's host, never read by reference.
+        Which of the two tables a spectrum has, its .json file says. The lease and the .json file
+        must name the same kind.
         """
         ref = lease.unit
         uid, base = ref.get("id"), ref.get("bundle_url")
@@ -1561,7 +1641,8 @@ class Client:
         says = _KIND_OF_FILE.get(said) if isinstance(said, str) else None
         table = named in NO_LINE_FORMATS or says is not None
         # A six-scan unit may be read by reference, and of the kinds without a line a spectrum, where the lease does not say another kind.
-        spectrum = says == SPECTRUM and named in (None, SPECTRUM)
+        # Not a spectrum of the second table: its numbers are always the site's file, whatever its .json file names.
+        spectrum = says == SPECTRUM and said != SPECTRUM_FIT_FORMAT and named in (None, SPECTRUM)
         by_reference = (not table or spectrum) and isinstance(about, dict) and about.get("source") is not None
         if by_reference:
             files["npy"] = (self._spectrum_from_archive if spectrum else self._from_archive)(uid, about, progress)
@@ -1770,6 +1851,8 @@ class Client:
     @staticmethod
     def _spectrum(uid, ref, files, about):
         """A spectrum from its two files, their fingerprint already checked: the table and its .json file must say the same."""
+        if about.get("format") == SPECTRUM_FIT_FORMAT:
+            return Client._spectrum_fit(uid, ref, files, about)
         shape, flat = read_npy(files["npy"])
         if len(shape) != 2 or shape[0] != len(SPECTRUM_ROWS) or not SPECTRUM_PIXELS[0] <= shape[1] <= SPECTRUM_PIXELS[1]:
             raise Mismatch("unit %s: its numbers are not a table of three rows by %d to %d pixels: %r" % ((uid,) + SPECTRUM_PIXELS + (shape,)))
@@ -1791,6 +1874,35 @@ class Client:
         if isinstance(exposures, bool) or isinstance(pixels, bool) or exposures != shape[0] or pixels != shape[1]:
             raise Mismatch("unit %s: the site says it has %r exposures of %r pixels, and its table has %d rows of %d" % ((uid, exposures, pixels) + shape))
         return Spectrum(ref, files, about, shape, flat)
+
+    @staticmethod
+    def _spectrum_fit(uid, ref, files, about):
+        """A spectrum of the second table (six rows of one added spectrum) from its two files, their fingerprint already
+        checked: the table and its .json file must say the same, and the site's metadata must say one added spectrum."""
+        shape, flat = read_npy(files["npy"])
+        if len(shape) != 2 or shape[0] != len(SPECTRUM_FIT_ROWS) or not SPECTRUM_PIXELS[0] <= shape[1] <= SPECTRUM_PIXELS[1] or shape[1] % 2 != 1:
+            raise Mismatch("unit %s: its numbers are not a table of six rows by an odd number of pixels from %d to %d: %r" % ((uid,) + SPECTRUM_PIXELS + (shape,)))
+        if about.get("rows") != list(SPECTRUM_FIT_ROWS):
+            raise Mismatch("unit %s: its rows are not the six of an added spectrum, in their order: %r" % (uid, about.get("rows")))
+        whole = lambda n: isinstance(n, int) and not isinstance(n, bool) and n >= 0
+        a_number = lambda n: isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n)
+        search = about.get("search")
+        hits, there, others = (search.get("hits"), search.get("elsewhere"), search.get("others")) if isinstance(search, dict) else (None, None, None)
+        # All that the object reads is looked at here, so that nothing of it can fail on a unit that was let through.
+        if about.get("shape") != list(shape) or not whole(about.get("centre")) or about["centre"] >= shape[1] \
+                or not a_number(about.get("velocity_km_s")) or not whole(about.get("exposures")) or about["exposures"] < 1 \
+                or not isinstance(hits, list) or not hits or not all(isinstance(hit, dict) for hit in hits) \
+                or not whole(hits[0].get("pixel")) or hits[0]["pixel"] >= shape[1] \
+                or not isinstance(there, dict) or not whole(there.get("stars")) or not whole(there.get("with_an_excess_here")) \
+                or not isinstance(others, list) or not all(a_number(n) for n in others):
+            raise Mismatch("unit %s: its numbers and its .json file do not describe the same thing" % uid)
+        metadata = ref.get("metadata")
+        exposures, pixels = (metadata.get("exposures"), metadata.get("pixels")) if isinstance(metadata, dict) else (None, None)
+        # The site says 1 for one added spectrum, however many exposures were added into it.
+        if isinstance(exposures, bool) or isinstance(pixels, bool) or exposures != 1 or pixels != shape[1]:
+            raise Mismatch("unit %s: the site says it has %r exposures of %r pixels, and its table of six rows is one added spectrum of %d pixels (exposures 1)"
+                           % (uid, exposures, pixels, shape[1]))
+        return SpectrumFit(ref, files, about, shape, flat)
 
     def _spectrum_from_archive(self, uid, about, progress=None):
         """A spectrum's numbers as a .npy file, read from the archive's files its .json file names: three stretches of
@@ -1969,6 +2081,9 @@ def shown_of(unit):
     if isinstance(unit, Spectrum):
         # A spectrum's size is in its metadata (exposures, pixels). Where it lies in the archive (`source`) is the client's business.
         return ("shape", "rows", "order", "first_pixel", "mjd", "search")
+    if isinstance(unit, SpectrumFit):
+        # The second table of a spectrum: its size is in its metadata (exposures 1, pixels); its .json file says how many exposures were added.
+        return ("shape", "rows", "centre", "velocity_km_s", "exposures", "search")
     if isinstance(unit, LightCurve):
         # A light curve's size is in its metadata (points, span_days); its .json file adds the columns and the search's hits.
         return ("shape", "columns", "cadence_days", "search")
@@ -1980,7 +2095,8 @@ def measured_of(unit):
     place, the line of each of the three rows by the instruction's fixed measure (None for a row that has none), and the
     numbers from elsewhere; and under "damaged" why the table is damaged by the instruction's list, or None. Not the
     word of the rule: that is for the one who answers to work out and to weigh. Where a row has no measure, "lines"
-    is None and "not_measured" says why. None for every other kind."""
+    is None and "not_measured" says why. None for every other kind, and for a spectrum of the second table (a
+    SpectrumFit), of which this client takes no measure."""
     if not isinstance(unit, Spectrum):
         return None
     measure = {"marked": unit.marked(), "elsewhere": unit.elsewhere(), "damaged": unit.damaged()}

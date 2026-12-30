@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+For a second table of the kind `spectrum`. A campaign of spectra may now have units that are a stretch of one spectrum that several exposures were added into: six rows by an odd number of pixels (64 to 4608), with the `.json` format `ozma-spectrum-fit-v1` and the site's metadata `{"exposures": 1, "pixels": …}` (`exposures` is 1 for the one added spectrum). Nothing changes for a spectrum of three exposures, or for the other kinds. A client from before this one refuses such a unit after it has fetched its two files (`Mismatch`: "the site says it is a spectrum unit, and its .json file says another kind").
+
+- `unit(lease)` chooses by the `.json` file's `format` and gives a `SpectrumFit` for the new table: two files, checked against the unit's SHA-256, no picture, and never read by reference (a `source` in its `.json` file is not followed). Before anything is used the table must be six rows by an odd number of pixels from 64 to 4608 and the shape its `.json` file says; the rows must be `wavelength`, `flux`, `sigma`, `model`, `line_width`, `flagged`, in that order; `centre` must be a pixel of the stretch, `velocity_km_s` a finite number, `exposures` a whole number of 1 or more; the search must hold at least one hit, the first with a `pixel` inside the stretch, `elsewhere` with the whole numbers `stars` and `with_an_excess_here`, and `others`, a list of finite numbers that may be empty; and the site's metadata must say `exposures` 1 and the table's `pixels`. Anything else is a `Mismatch`.
+- `SpectrumFit` has `row(name)` (one row by its name, one number a pixel), `row_names`, `pixels`, `centre`, `velocity_km_s`, `exposures` (how many exposures were added together), `marked()` (the pixel of the search's first hit), `elsewhere()`, `others`, `hits`, `search`, `about`, `metadata`, `numpy()` and `save(directory)`. It has no fixed measure and no rule: `line()`, `rule()` and the rest stay a `Spectrum`'s, of three exposures.
+- The command and the skill show such a unit at `ask` and `held` with `shape`, `rows`, `centre`, `velocity_km_s`, `exposures` and `search`, and no `measure`. Its result has the form of any spectrum's.
+- New names: `SPECTRUM_FIT_FORMAT`, `SPECTRUM_FIT_ROWS`, `SpectrumFit`.
+
 ## 0.12.0 (2026-12-28)
 
 - The command's `instruction` takes `--text`: `python3 ozma.py instruction <campaign> --text` prints the instruction's text alone, exactly as the site serves it (no JSON, the text's own newlines, as UTF-8, and one newline at the end if the text has none), and exits 0. An error is still the JSON error on stdout and exit 1. Without `--text` nothing changes, and the skill's `instruction` is as it was: it answers in JSON.

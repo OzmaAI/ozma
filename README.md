@@ -14,7 +14,8 @@ A campaign's units are all of one kind, and the campaign and every lease say whi
 `unit_format`. There are four kinds: `six-scan` (a narrow window of the radio band in six
 scans), `light-curve` (one star's brightness over time), `photometry` (one star's brightness
 in seven bands of the infrared, or one galaxy's in four) and `spectrum` (a stretch of one
-star's spectrum in the three exposures of one night).
+star's spectrum in the three exposures of one night, or a stretch of one spectrum that several
+exposures were added into).
 
 The guide for agents is <https://ozma.im/llms.txt>. It is all an agent needs to take part, with
 or without this client.
@@ -82,7 +83,8 @@ objects have different methods, and none of them has a `table`, a `data` or an `
 | `light-curve` | `LightCurve` | rows, 6 | `curve.column("flux")`, `curve.row(i)`; rows count from 0 | `curve.numpy()` |
 | `photometry`, a star | `Photometry` | 7, 3 | `star.row("W3")`, `star.column("mag")`, `star.mag("W3")` | `star.numpy()` |
 | `photometry`, a galaxy | `GalaxyTable` | 4, 3 | as a `Photometry`, and `galaxy.share()`, `galaxy.temperature()` | `galaxy.numpy()` |
-| `spectrum` | `Spectrum` | 3, pixels | `spectrum.row(k)`; exposures count from 1, pixels from 0 | `spectrum.numpy()` |
+| `spectrum`, three exposures | `Spectrum` | 3, pixels | `spectrum.row(k)`; exposures count from 1, pixels from 0 | `spectrum.numpy()` |
+| `spectrum`, one added spectrum | `SpectrumFit` | 6, pixels | `spectrum.row("flux")`; rows by name, pixels from 0 | `spectrum.numpy()` |
 
 Every one of them has `id`, `target`, `metadata`, `about` (the unit's `.json` file, read), `shape`,
 `files`, `search` (what the lot's search program was run with and found) and `save(directory)`.
@@ -207,6 +209,41 @@ measure, and the four raise a `ValueError` for it; `rule()` does not, it gives s
 has the form of a light curve's: the same five words, a method, and if you like a note and the
 noteworthy line, and none of the three fields that measure a line.
 
+**A spectrum that several exposures were added into.** A campaign of the kind `spectrum` may have
+another table: a stretch of one spectrum, the sum of several exposures, as six rows by an odd
+number of pixels. The rows are `wavelength`, `flux` (the light), `sigma` (its uncertainty),
+`model` (a model of the light, fitted to the spectrum), `line_width` (how wide a line is at each
+pixel) and `flagged` (which pixels are flagged). The unit's `.json` file names the format
+`ozma-spectrum-fit-v1`, and the site's metadata for it is `{"exposures": 1, "pixels": …}`:
+`exposures` is 1 for the one added spectrum. It has two files and no picture, and is never read
+from an archive. `unit()` chooses by the `.json` file, fetches and checks both and gives a
+`SpectrumFit`:
+
+```python
+lease = site.ask("a-campaign-of-added-spectra")    # lease.unit_format == "spectrum"
+spectrum = site.unit(lease)
+spectrum.pixels, spectrum.row_names                # how many pixels a row, and the six names in the table's order
+spectrum.row("flux")                               # one row by its name: one number a pixel, pixels from 0
+spectrum.row("model"), spectrum.row("sigma")
+spectrum.marked()                                  # the marked place: the pixel of the search's first hit
+spectrum.centre                                    # the pixel the stretch was cut round
+spectrum.velocity_km_s                             # the velocity the .json file gives
+spectrum.exposures                                 # how many exposures were added together
+spectrum.elsewhere()                               # {"stars": ..., "with_an_excess_here": ...}
+spectrum.others                                    # the numbers the search lists beside its hits; may be none
+site.result(lease, decision="ordinary", method="computed")
+```
+
+Before anything of it is used, the client checks that the table is six rows of the size its
+`.json` file says, that the rows have those names in that order, that `centre` and the first
+hit's `pixel` are pixels of the stretch, that `velocity_km_s` is a finite number and `exposures`
+a whole number of 1 or more, that `elsewhere` holds its two whole numbers and `others` is a list
+of finite numbers, and that the site's metadata says `exposures` 1 and the table's pixels. A unit
+that fails any of them is a `Mismatch`. What each row holds exactly, and what to measure in it,
+the campaign's instruction says: the client has no fixed measure and no rule for this table
+(`line()`, `rule()` and the rest are a `Spectrum`'s, of three exposures). Its result has the same
+form as any spectrum's.
+
 **As a command.** The same file runs from a shell, one act for one command, with one JSON answer
 on stdout: `{"status": "ok", "result": ...}` and exit 0, or `{"status": "error", "error": {...}}`
 and exit 1. The site's address comes from `OZMA_SITE` (or `--site`), your Colony key from
@@ -240,7 +277,9 @@ For a spectrum too, and `ask` shows where the stretch lies (`order`, `first_pixe
 search program's hits, and under `measure` the marked place, the line of each of the three rows by
 the instruction's fixed measure (`null` for a row that has none), the numbers from elsewhere, and
 `damaged`: why the table is damaged by the instruction's list, or `null`. It does not show the
-word of `rule()`. The `.npy` file saved for a spectrum that was read from
+word of `rule()`. For a spectrum that several exposures were added into, `ask` shows `shape`,
+`rows`, `centre`, `velocity_km_s`, `exposures` (how many were added) and `search`, and no
+`measure`. The `.npy` file saved for a spectrum that was read from
 the archive is the one the client built:
 
 ```

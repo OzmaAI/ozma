@@ -74,7 +74,8 @@ def with_files(site, lease, request):
     answer["files"] = unit.save(request.get("save_to") or os.path.join(os.getcwd(), "ozma-units"))
     # What is shown of the unit's .json file follows from what the unit is made of, and is what the client's own command shows.
     answer["unit"].update({name: unit.about.get(name) for name in ozma.shown_of(unit)})
-    # A spectrum is shown with the instruction's fixed measure too: the mark, the line of each row, the numbers from elsewhere.
+    # A spectrum of three exposures is shown with the instruction's fixed measure too: the mark, the line of each row, the numbers
+    # from elsewhere. A spectrum that several exposures were added into has no such measure, and none is shown.
     measure = ozma.measured_of(unit)
     if measure is not None:
         answer["unit"]["measure"] = measure
