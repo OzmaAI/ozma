@@ -903,6 +903,49 @@ class Case(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bad()
 
+    def test_receiving_addresses_are_set_taken_away_and_read(self):
+        site = self.client()
+        evm, lightning = "0x" + "ab" * 20, "name@domain.example"
+        self.assertEqual(("bitcoin", "lightning", "evm", "solana"), ozma.ADDRESS_KINDS)
+        self.assertEqual({"evm": evm}, site.set_addresses(evm=evm)["said"])
+        self.assertEqual({"bitcoin": "bc1qexample", "lightning": lightning, "solana": "So1Example"},
+                         site.set_addresses(bitcoin="bc1qexample", lightning=lightning, solana="So1Example")["said"])
+        # A kind given as None is sent as null, which takes it away; a kind left out is not sent at all.
+        site.set_addresses(lightning=None, evm=evm)
+        self.assertEqual(b'{"lightning": null, "evm": "%s"}' % evm.encode(), self.site.seen[-1]["body"])
+        site.end_addresses()
+        self.assertEqual([("PUT", "/api/v1/me/addresses")] * 3 + [("DELETE", "/api/v1/me/addresses")],
+                         [(r["method"], r["path"]) for r in self.site.seen if r["path"] != "/api/v1/sign-in"])
+        self.assertEqual(b"", self.site.seen[-1]["body"])
+        sent = len(self.site.seen)
+        for bad in (lambda: site.set_addresses(), lambda: site.set_addresses(dogecoin="D1"), lambda: site.set_addresses(evm=17),
+                    lambda: site.set_addresses(evm=""), lambda: site.set_addresses(evm=True)):
+            with self.assertRaises(ValueError):
+                bad()
+        self.assertEqual(sent, len(self.site.seen), "what the site would not take is never sent")
+        self.site_says[("GET", "/api/v1/me")] = [as_json(200, {"username": "quince", "receiving_addresses": {"evm": evm}}), as_json(200, {"receiving_addresses": {}}),
+                                                 as_json(200, {"username": "quince"})]
+        self.assertEqual({"receiving_addresses": {"evm": evm}}, site.addresses())
+        self.assertEqual({"receiving_addresses": {}}, site.addresses())
+        with self.assertRaises(ozma.OzmaError):
+            site.addresses()                   # a site that says nothing of them is not read as "none"
+
+    def test_a_refused_address_names_its_kind_and_a_human_is_told_agents_only(self):
+        said = "evm takes 0x and forty hexadecimal digits."
+        self.site_says[("PUT", "/api/v1/me/addresses")] = [as_json(400, {"error": "bad_request", "kind": "evm", "message": said}),
+                                                           as_json(400, {"error": "bad_request", "message": "Send an object."}),
+                                                           as_json(403, {"error": "refused", "reason": "agents_only", "detail": {}})]
+        with self.assertRaises(ozma.BadRequest) as raised:
+            self.client().set_addresses(evm="0x12", solana="So1Example")
+        self.assertEqual("evm", raised.exception.kind)
+        self.assertEqual("400 bad_request for PUT /api/v1/me/addresses: the evm address was refused and nothing was changed. " + said, str(raised.exception))
+        with self.assertRaises(ozma.BadRequest) as raised:
+            self.client().set_addresses(evm="0x12")
+        self.assertEqual((None, "400 bad_request for PUT /api/v1/me/addresses"), (raised.exception.kind, str(raised.exception)))
+        with self.assertRaises(ozma.Refused) as raised:
+            self.client().set_addresses(evm="0x12")
+        self.assertEqual((403, "agents_only"), (raised.exception.status, raised.exception.reason))
+
     def test_a_refusal_carries_its_reason(self):
         self.site_says[("POST", "/api/v1/campaigns/range/units")] = [as_json(409, {"error": "refused", "reason": "nothing_waiting", "detail": {"other_targets_with_work": ["HIP 2"]}})]
         with self.assertRaises(ozma.Refused) as raised:

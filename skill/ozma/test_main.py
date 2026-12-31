@@ -125,6 +125,10 @@ class Case(unittest.TestCase):
             ({"action": "name_human", "human": "quince"}, ("name_human", ("quince", None), {})),
             ({"action": "name_human", "account": 17}, ("name_human", (None, 17), {})),
             ({"action": "end_tie"}, ("end_tie", (), {})),
+            ({"action": "addresses"}, ("addresses", (), {})),
+            ({"action": "set_addresses", "evm": "0x" + "ab" * 20}, ("set_addresses", (), {"evm": "0x" + "ab" * 20})),
+            ({"action": "set_addresses", "site": "https://ozma.example", "lightning": None, "solana": "So1Example"}, ("set_addresses", (), {"lightning": None, "solana": "So1Example"})),
+            ({"action": "end_addresses"}, ("end_addresses", (), {})),
             ({"action": "work"}, ("work", (), {})),
             ({"action": "ledger_head"}, ("ledger_head", (), {})),
             ({"action": "editions"}, ("editions", (), {})),
@@ -325,6 +329,10 @@ class Case(unittest.TestCase):
                          self.run_one({"action": "ask", "campaign": "range"}))
         Site.fails = ozma.Unauthorized("401 unauthorized for GET /api/v1/me")
         self.assertEqual((1, {"status": "error", "error": {"code": "Unauthorized", "message": "401 unauthorized for GET /api/v1/me"}}), self.run_one({"action": "me"}))
+        refused = ozma.BadRequest("400 bad_request for PUT /api/v1/me/addresses: the evm address was refused and nothing was changed.")
+        refused.kind = "evm"
+        Site.fails = refused
+        self.assertEqual((1, {"status": "error", "error": {"code": "BadRequest", "kind": "evm", "message": str(refused)}}), self.run_one({"action": "set_addresses", "evm": "0x12"}))
         Site.fails = ValueError("a campaign is named by its slug: 'A B'")
         self.assertEqual("bad_field", self.run_one({"action": "standing", "campaign": "A B"})[1]["error"]["code"])
         Site.fails = None

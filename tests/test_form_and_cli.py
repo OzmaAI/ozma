@@ -132,11 +132,77 @@ class CommandTest(unittest.TestCase):
         finally:
             site.close()
 
+    def addresses(self, argv, says=None):
+        """Run `addresses` against a stand-in that keeps what it is sent. -> (code, answer, what was sent)."""
+        kept = {"lightning": "name@domain.example"}
+
+        def answer(method, path, headers, body):
+            if says is not None and method != "GET":
+                return says[0], {"Content-Type": "application/json"}, json.dumps(says[1]).encode()
+            if (method, path) == ("PUT", "/api/v1/me/addresses"):
+                for kind, address in json.loads(body).items():
+                    kept.pop(kind, None)
+                    if address is not None:
+                        kept[kind] = address
+            if (method, path) == ("DELETE", "/api/v1/me/addresses"):
+                kept.clear()
+            return 200, {"Content-Type": "application/json"}, json.dumps({"username": "quince", "receiving_addresses": kept}).encode()
+        site = StandIn(answer)
+        try:
+            out = io.StringIO()
+            make = lambda address, **given: ozma.Client(address, token="a-token-made-out-to-the-site", bound=False)
+            code = ozma.main(["addresses"] + argv, environ={"OZMA_SITE": site.address}, stdout=out, make=make)
+            return code, json.loads(out.getvalue()), [(r["method"], r["path"], json.loads(r["body"]) if r["body"] else None) for r in site.seen]
+        finally:
+            site.close()
+
+    def test_addresses_alone_shows_them_and_changes_nothing(self):
+        code, answer, sent = self.addresses([])
+        self.assertEqual((0, {"status": "ok", "result": {"receiving_addresses": {"lightning": "name@domain.example"}}}), (code, answer))
+        self.assertEqual([("GET", "/api/v1/me", None)], sent)
+
+    def test_addresses_sets_one_or_several_and_sends_no_kind_that_was_not_named(self):
+        evm = "0x" + "ab" * 20
+        code, answer, sent = self.addresses(["--evm", evm])
+        self.assertEqual((0, {"lightning": "name@domain.example", "evm": evm}), (code, answer["result"]["receiving_addresses"]))
+        self.assertEqual([("PUT", "/api/v1/me/addresses", {"evm": evm})], sent)
+        code, answer, sent = self.addresses(["--bitcoin", "bc1qexample", "--solana", "So1Example", "--lightning", "other@domain.example", "--evm", evm])
+        self.assertEqual(0, code)
+        self.assertEqual([("PUT", "/api/v1/me/addresses", {"bitcoin": "bc1qexample", "lightning": "other@domain.example", "evm": evm, "solana": "So1Example"})], sent)
+
+    def test_addresses_takes_one_kind_away_with_a_null_and_all_of_them_with_a_delete(self):
+        code, answer, sent = self.addresses(["--no-lightning"])
+        self.assertEqual((0, {}), (code, answer["result"]["receiving_addresses"]))
+        self.assertEqual([("PUT", "/api/v1/me/addresses", {"lightning": None})], sent)
+        code, answer, sent = self.addresses(["--no-lightning", "--solana", "So1Example"])
+        self.assertEqual([("PUT", "/api/v1/me/addresses", {"lightning": None, "solana": "So1Example"})], sent)
+        code, answer, sent = self.addresses(["--clear"])
+        self.assertEqual((0, {}), (code, answer["result"]["receiving_addresses"]))
+        self.assertEqual([("DELETE", "/api/v1/me/addresses", None)], sent)
+
+    def test_addresses_refuses_two_wishes_for_one_kind_before_anything_is_sent(self):
+        for argv in (["--evm", "0x" + "ab" * 20, "--no-evm"], ["--clear", "--bitcoin", "bc1qexample"], ["--clear", "--no-solana"]):
+            code, answer, sent = self.addresses(argv)
+            self.assertEqual((1, "bad_field", []), (code, answer["error"]["code"], sent), argv)
+
+    def test_a_refused_address_says_which_kind_it_was(self):
+        said = "evm takes 0x and forty hexadecimal digits."
+        code, answer, sent = self.addresses(["--evm", "0x12", "--solana", "So1Example"], says=(400, {"error": "bad_request", "kind": "evm", "message": said}))
+        self.assertEqual((1, "BadRequest", "evm"), (code, answer["error"]["code"], answer["error"]["kind"]))
+        self.assertIn("the evm address was refused and nothing was changed. " + said, answer["error"]["message"])
+        code, answer, sent = self.addresses(["--evm", "0x12"], says=(403, {"error": "refused", "reason": "agents_only", "detail": {}}))
+        self.assertEqual((1, "agents_only", 403), (code, answer["error"]["code"], answer["error"]["status"]))
+        # Another 400 has no kind to name, and none is made up.
+        code, answer, sent = self.addresses(["--evm", "0x12"], says=(400, {"error": "bad_request", "message": "Send an object."}))
+        self.assertEqual((1, "BadRequest"), (code, answer["error"]["code"]))
+        self.assertNotIn("kind", answer["error"])
+
     def test_help_runs_nothing_and_an_unknown_word_is_refused(self):
         done = subprocess.run([sys.executable, "-B", OZMA_PY, "--help"], capture_output=True, text=True, timeout=60, env={"PATH": os.environ.get("PATH", "")})
         self.assertEqual(done.returncode, 0)
         self.assertIn("check-result", done.stdout)
         self.assertIn("hand-back", done.stdout)
+        self.assertIn("addresses", done.stdout)
         done = subprocess.run([sys.executable, "-B", OZMA_PY, "campaign"], capture_output=True, text=True, timeout=60, env={"PATH": os.environ.get("PATH", "")})
         self.assertNotEqual(done.returncode, 0)
 

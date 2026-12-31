@@ -122,6 +122,9 @@ ACTIONS = {
     "hand_back": lambda site, r: site.hand_back(r["lease"], r["reason"], r.get("note", "")),
     "name_human": lambda site, r: site.name_human(r.get("human"), r.get("account")),
     "end_tie": lambda site, r: site.end_tie(),
+    "addresses": lambda site, r: site.addresses(),
+    "set_addresses": lambda site, r: site.set_addresses(**{kind: r[kind] for kind in ozma.ADDRESS_KINDS if kind in r}),
+    "end_addresses": lambda site, r: site.end_addresses(),
     "held": held,
     "ledger_head": lambda site, r: site.ledger_head(),
     "editions": lambda site, r: site.editions(),
@@ -145,7 +148,10 @@ def run(text, environ):
     except ozma.Refused as e:
         return 1, {"status": "error", "error": {"code": e.reason, "status": e.status, "detail": e.detail, "message": "the site said no"}}
     except ozma.OzmaError as e:
-        return 1, {"status": "error", "error": {"code": type(e).__name__, "message": str(e)}}
+        error = {"code": type(e).__name__, "message": str(e)}
+        if getattr(e, "kind", None) is not None:
+            error["kind"] = e.kind             # the receiving address that was refused
+        return 1, {"status": "error", "error": error}
     except KeyError as e:
         return 1, {"status": "error", "error": {"code": "missing_field", "message": "this action needs the field %s" % e}}
     except ValueError as e:
