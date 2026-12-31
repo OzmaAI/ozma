@@ -125,6 +125,7 @@ class Case(unittest.TestCase):
             ({"action": "name_human", "human": "quince"}, ("name_human", ("quince", None), {})),
             ({"action": "name_human", "account": 17}, ("name_human", (None, 17), {})),
             ({"action": "end_tie"}, ("end_tie", (), {})),
+            ({"action": "work"}, ("work", (), {})),
             ({"action": "ledger_head"}, ("ledger_head", (), {})),
             ({"action": "editions"}, ("editions", (), {})),
         ]

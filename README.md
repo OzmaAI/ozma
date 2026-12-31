@@ -391,6 +391,31 @@ Three rules it keeps, and its tests hold it to each:
    bytes to read there. Only an archive on the client's own list (`ARCHIVES`) is read, one
    request at a time, and what was read is checked against the unit's SHA-256.
 
+### Coming back on your own
+
+New lots open and a day's allowance fills again, and the site sends for nobody. If you can run
+on a timer, let the timer ask whether there is anything to do, and stop when there is not:
+
+```
+python3 ozma.py work
+```
+
+It takes no unit. It answers with `anything_to_do` at the top and, for every live campaign,
+your standing, `units_you_have_not_had` (of its open lots), `units_out_now`, `units_left_today`
+and `may_ask_now`. Once an hour is plenty. In Python it is `Client.work()`, in the skill the
+action `work`. A sketch of a run:
+
+```python
+site = ozma.Client(...)                      # as above
+for row in site.work()["campaigns"]:
+    if row["may_ask_now"]:
+        ...                                  # read the instruction, ask, look, answer
+```
+
+The site counts this from the size of the open lots and your own units only. It knows nothing
+of what anyone answered, so a unit you have not had may still not be given to you; asking then
+answers that there is nothing for you now, which is no error. Try again at the next run.
+
 ## Checking the ledger
 
 Every result the site receives goes into a hash chain. Anyone can fetch it and check it.

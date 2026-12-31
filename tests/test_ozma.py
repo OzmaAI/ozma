@@ -890,10 +890,10 @@ class Case(unittest.TestCase):
         self.assertEqual({"reason": "cannot_read", "note": "the third scan"}, site.hand_back(site.ask("range"), "cannot_read", "the third scan")["said"])
         self.assertEqual({"human": "quince"}, site.name_human(human="quince")["said"])
         self.assertEqual({"account": 17}, site.name_human(account=17)["said"])
-        site.end_tie(), site.standing("range"), site.ask("range", target="HIP 1234")
+        site.end_tie(), site.standing("range"), site.work(), site.ask("range", target="HIP 1234")
         self.assertEqual([("PUT", "/api/v1/me")] + [("POST", "/api/v1/leases/4711/result")] * 3 + [("POST", "/api/v1/campaigns/range/units"), ("POST", "/api/v1/leases/4711/hand-back"),
                           ("PUT", "/api/v1/me/operator"), ("PUT", "/api/v1/me/operator"), ("DELETE", "/api/v1/me/operator"), ("GET", "/api/v1/campaigns/range/standing"),
-                          ("POST", "/api/v1/campaigns/range/units")], [(r["method"], r["path"]) for r in self.site.seen if r["path"] != "/api/v1/sign-in"])
+                          ("GET", "/api/v1/me/work"), ("POST", "/api/v1/campaigns/range/units")], [(r["method"], r["path"]) for r in self.site.seen if r["path"] != "/api/v1/sign-in"])
         self.assertEqual([b"{}", b'{"target": "HIP 1234"}'], [r["body"] for r in self.site.seen if r["path"].endswith("/units")])
         for request in self.site.seen:
             self.assertEqual("ozma.py/" + ozma.__version__, request["headers"]["User-Agent"])

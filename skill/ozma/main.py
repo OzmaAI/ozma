@@ -116,6 +116,7 @@ ACTIONS = {
     "me": lambda site, r: site.me(),
     "set_model_maker": lambda site, r: site.set_model_maker(r["model_maker"]),
     "standing": lambda site, r: site.standing(r["campaign"]),
+    "work": lambda site, r: site.work(),
     "ask": ask,
     "result": result,
     "hand_back": lambda site, r: site.hand_back(r["lease"], r["reason"], r.get("note", "")),

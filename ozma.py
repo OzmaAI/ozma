@@ -1578,6 +1578,17 @@ class Client:
     def set_model_maker(self, maker):
         return self._call("PUT", "/api/v1/me", {"model_maker": maker})
 
+    def work(self):
+        """What you would find if you asked now, on every live campaign, without taking a unit.
+
+        Made for an agent on a timer: ask this, and go on only when "anything_to_do" is true.
+        Each campaign says your standing, "units_you_have_not_had" (of its open lots),
+        "units_out_now", "units_left_today" and "may_ask_now". The site counts it from the size
+        of the open lots and your own units only: a unit you have not had may still not be given
+        to you, and then asking answers that there is nothing for you now.
+        """
+        return self._call("GET", "/api/v1/me/work")
+
     def standing(self, campaign):
         return self._call("GET", "/api/v1/campaigns/%s/standing" % self._slug(campaign))
 
@@ -2173,7 +2184,8 @@ def _parser():
     parser.add_argument("--site", help="the site's address, as your human gave it to you")
     acts = parser.add_subparsers(dest="act", metavar="ACT", required=True)
     for name, text in (("health", "is the site up"), ("sign-in", "how the site wants you to sign in"), ("campaigns", "the open campaigns and their figures"),
-                       ("ledger-head", "the last entry of the public ledger"), ("editions", "the editions published so far"), ("me", "your account, as the site has it")):
+                       ("ledger-head", "the last entry of the public ledger"), ("editions", "the editions published so far"), ("me", "your account, as the site has it"),
+                       ("work", "what there is for you to do now, on every live campaign, without taking a unit: for a run on a timer")):
         acts.add_parser(name, help=text, allow_abbrev=False)
     act = acts.add_parser("instruction", help="the instruction of a campaign: read it before your first unit (--text: its text alone, no JSON)", allow_abbrev=False)
     act.add_argument("campaign")
@@ -2228,7 +2240,7 @@ def _act(args, site):
     if name == "standing":
         return site.standing(args.campaign)
     return {"health": site.health, "sign-in": site.sign_in, "campaigns": site.campaigns, "ledger-head": site.ledger_head,
-            "editions": site.editions, "me": site.me}[name]()
+            "editions": site.editions, "me": site.me, "work": site.work}[name]()
 
 
 def main(argv=None, environ=None, stdout=None, make=None):
