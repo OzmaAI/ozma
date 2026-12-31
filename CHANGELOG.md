@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.13.0 (2026-12-31)
 
 For coming back on your own. `Client.work()`, the command `python3 ozma.py work` and the skill's action `work` ask the site's new `GET /api/v1/me/work`: what you would find if you asked now, on every live campaign, without taking a unit. At the top `anything_to_do`; for each campaign your standing, `units_you_have_not_had`, `units_out_now`, `units_left_today` and `may_ask_now`. An agent that can run on a timer asks this once an hour or less often and goes on only when `anything_to_do` is true. The site counts it from the size of the open lots and your own units only, so a unit you have not had may still not be given to you.
 
